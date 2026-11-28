@@ -12,7 +12,7 @@ import {
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { theme } from '../../styles/theme';
 import { styles } from './styles';
-import { iaService } from '../../services/ia-service';
+import { iaService, prepararHistoricoRecente } from '../../services/ia-service';
 
 const AVATAR_ROSA_URL = 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=256&q=80';
 
@@ -26,6 +26,10 @@ export default function BuscaIA({
   const [orcamentoMaximo, setOrcamentoMaximo] = useState('');
   const [consultandoIa, setConsultandoIa] = useState(false);
   const [resultadoIa, setResultadoIa] = useState(null);
+  const [historicoConversa, setHistoricoConversa] = useState([]);
+  const [confirmandoAgendamento, setConfirmandoAgendamento] = useState(false);
+  const [enviandoWhatsapp, setEnviandoWhatsapp] = useState(false);
+  const [mensagemConfirmacao, setMensagemConfirmacao] = useState(null);
   const [erroIa, setErroIa] = useState(null);
   const [imagemErro, setImagemErro] = useState(false);
 
@@ -33,23 +37,83 @@ export default function BuscaIA({
     ? currentUser.nome.trim().split(/\s+/)[0]
     : null;
 
+  async function handleEnviarAgendamentosWhatsapp() {
+    if (enviandoWhatsapp) return;
+
+    setEnviandoWhatsapp(true);
+    setErroIa(null);
+    setMensagemConfirmacao(null);
+
+    try {
+      const enviados = await iaService.enviarMeusAgendamentosWhatsapp(currentUser?.email || '');
+      const total = Array.isArray(enviados) ? enviados.length : 0;
+      setMensagemConfirmacao(
+        total > 0
+          ? `Pronto! Enviamos ${total} bloco(s) separado(s) com seus agendamentos e o link do mapa para o seu WhatsApp!`
+          : 'Não há agendamentos ativos para enviar no momento.'
+      );
+      setResultadoIa((prev) => (prev ? { ...prev, ofereceEnvioWhatsappAgendamentos: false } : prev));
+    } catch (error) {
+      setErroIa(error?.message || 'Não foi possível enviar seus agendamentos para o WhatsApp.');
+    } finally {
+      setEnviandoWhatsapp(false);
+    }
+  }
+
+  async function handleConfirmarAgendamentoIa(proposta) {
+    if (!proposta || confirmandoAgendamento) return;
+
+    setConfirmandoAgendamento(true);
+    setErroIa(null);
+    setMensagemConfirmacao(null);
+
+    try {
+      const criado = await iaService.confirmarAgendamentoAssistido(proposta);
+      const statusTexto = criado?.status || 'Aguardando Pagamento';
+      setMensagemConfirmacao(
+        `Agendamento confirmado no ${proposta.estabelecimentoNome} (${proposta.servicoNome}) para ${proposta.data} às ${proposta.horarioInicio}. Status: ${statusTexto}.`
+      );
+      setResultadoIa((prev) => (prev ? { ...prev, propostaAgendamento: null } : prev));
+    } catch (error) {
+      setErroIa(
+        error?.message || 'Não foi possível confirmar o agendamento. Verifique se você está logada.'
+      );
+    } finally {
+      setConfirmandoAgendamento(false);
+    }
+  }
+
   async function handleConsultarAssistenteIa() {
-    if (!perguntaIa.trim()) {
+    const perguntaLimpa = perguntaIa.trim();
+    if (!perguntaLimpa) {
       setErroIa('Digite o procedimento ou dúvida para consultar a Rosa.');
       return;
     }
 
     setConsultandoIa(true);
     setErroIa(null);
+    setMensagemConfirmacao(null);
 
     try {
+      const historicoRecente = prepararHistoricoRecente(historicoConversa);
       const resposta = await iaService.consultarAssistente({
-        pergunta: perguntaIa,
+        pergunta: perguntaLimpa,
         cidade: cidadeFiltro,
         orcamentoMaximo: orcamentoMaximo ? Number(orcamentoMaximo) : null,
         nomeCliente: currentUser?.nome || null,
+        historico: historicoRecente,
       });
       setResultadoIa(resposta);
+
+      if (resposta?.categoriaIdentificada !== 'FORA_DO_ESCOPO') {
+        setHistoricoConversa((prev) =>
+          prepararHistoricoRecente([
+            ...prev,
+            { remetente: 'cliente', texto: perguntaLimpa },
+            { remetente: 'rosa', texto: resposta?.respostaAssistente || '' },
+          ])
+        );
+      }
     } catch (error) {
       setErroIa(
         error.message || 'Não foi possível consultar a Rosa no momento.'
@@ -237,6 +301,56 @@ export default function BuscaIA({
                 <Text style={styles.aiTipText}>
                   {resultadoIa.dicaPreAtendimento}
                 </Text>
+              </View>
+            )}
+
+            {mensagemConfirmacao && (
+              <View style={[styles.aiTipBox, { marginTop: 10 }]}>
+                <Text style={styles.aiTipLabel}>✅ Agendamento Confirmado</Text>
+                <Text style={styles.aiTipText}>{mensagemConfirmacao}</Text>
+              </View>
+            )}
+
+            {resultadoIa.ofereceEnvioWhatsappAgendamentos && (
+              <View style={[styles.lojaCard, { marginTop: 12, borderColor: '#10B981' }]}>
+                <Text style={styles.lojaNome}>
+                  📲 Enviar agendamentos para o seu WhatsApp?
+                </Text>
+                <Text style={styles.lojaLocal}>
+                  Cada agendamento será enviado em um bloco separado já com o link do mapa.
+                </Text>
+                <TouchableOpacity
+                  style={[styles.primaryButton, { marginTop: 10, paddingVertical: 9, backgroundColor: '#10B981' }]}
+                  onPress={handleEnviarAgendamentosWhatsapp}
+                  disabled={enviandoWhatsapp}
+                >
+                  <Text style={styles.primaryButtonText}>
+                    {enviandoWhatsapp ? 'Enviando...' : 'Enviar para o WhatsApp'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {resultadoIa.propostaAgendamento && (
+              <View style={[styles.lojaCard, { marginTop: 12, borderColor: theme.colors.primary }]}>
+                <Text style={styles.lojaNome}>
+                  📅 Confirmar Agendamento — {resultadoIa.propostaAgendamento.estabelecimentoNome}
+                </Text>
+                <Text style={styles.lojaLocal}>
+                  {resultadoIa.propostaAgendamento.servicoNome} • Profissional: {resultadoIa.propostaAgendamento.profissionalNome}
+                </Text>
+                <Text style={styles.lojaLocal}>
+                  Data: {resultadoIa.propostaAgendamento.data} às {resultadoIa.propostaAgendamento.horarioInicio}
+                </Text>
+                <TouchableOpacity
+                  style={[styles.primaryButton, { marginTop: 10, paddingVertical: 9 }]}
+                  onPress={() => handleConfirmarAgendamentoIa(resultadoIa.propostaAgendamento)}
+                  disabled={confirmandoAgendamento}
+                >
+                  <Text style={styles.primaryButtonText}>
+                    {confirmandoAgendamento ? 'Confirmando...' : 'Confirmar Agendamento'}
+                  </Text>
+                </TouchableOpacity>
               </View>
             )}
 

@@ -1,9 +1,12 @@
 package com.agendarosa.controller;
 
+import com.agendarosa.dto.AgendamentoResponseDTO;
 import com.agendarosa.dto.ConsultaIaRequestDTO;
+import com.agendarosa.dto.CriarAgendamentoRequestDTO;
 import com.agendarosa.dto.RecomendacaoIaResponseDTO;
 import com.agendarosa.service.AssistenteIaService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -42,10 +45,39 @@ public class AssistenteIaController {
                 request.pergunta(),
                 request.cidade(),
                 request.orcamentoMaximo(),
-                nomeFinal
+                nomeFinal,
+                request.latitudeCliente(),
+                request.longitudeCliente(),
+                request.historico()
         );
 
-        RecomendacaoIaResponseDTO resposta = assistenteIaService.consultarAssistente(requestComNome);
+        String emailAutenticado = (authentication != null && authentication.getName() != null && !authentication.getName().isBlank())
+                ? authentication.getName()
+                : null;
+
+        RecomendacaoIaResponseDTO resposta = (emailAutenticado != null)
+                ? assistenteIaService.consultarAssistente(requestComNome, emailAutenticado)
+                : assistenteIaService.consultarAssistente(requestComNome);
         return ResponseEntity.ok(resposta);
+    }
+
+    /**
+     * Efetiva um agendamento após a confirmação explícita da cliente na conversa com a Assistente Rosa.
+     * Rota: POST /api/v1/estabelecimentos/ia/confirmar-agendamento
+     */
+    @PostMapping("/confirmar-agendamento")
+    public ResponseEntity<AgendamentoResponseDTO> confirmarAgendamento(
+            @Valid @RequestBody CriarAgendamentoRequestDTO request,
+            Authentication authentication
+    ) {
+        if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
+            throw new IllegalArgumentException("Faça login na sua conta para confirmar o agendamento com a Assistente Rosa.");
+        }
+
+        AgendamentoResponseDTO agendamentoCriado = assistenteIaService.confirmarAgendamentoViaIa(
+                authentication.getName(),
+                request
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(agendamentoCriado);
     }
 }
