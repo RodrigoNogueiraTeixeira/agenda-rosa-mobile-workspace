@@ -138,15 +138,30 @@ export default function MeusAgendamentos({ onIrParaVitrine }) {
   }, []);
 
   async function carregarHistoricoAgendamentos() {
-    if (!agendamentoService?.listarMeusAgendamentos) return;
+    const locais = agendamentoService?.obterAgendamentosLocais
+      ? agendamentoService.obterAgendamentosLocais()
+      : [];
+
+    if (!agendamentoService?.listarMeusAgendamentos) {
+      if (locais.length > 0) {
+        setAgendamentos([...locais, ...HISTORICO_AGENDAMENTOS_PADRAO]);
+      }
+      return;
+    }
+
     setCarregando(true);
     try {
       const listaApi = await agendamentoService.listarMeusAgendamentos();
       if (Array.isArray(listaApi) && listaApi.length > 0) {
-        setAgendamentos(listaApi);
+        setAgendamentos([...locais, ...listaApi]);
+      } else if (locais.length > 0) {
+        setAgendamentos([...locais, ...HISTORICO_AGENDAMENTOS_PADRAO]);
       }
     } catch {
-      // Mantém histórico padrão caso a API esteja acordando ou indisponível
+      // Mantém agendamentos criados na sessão + histórico padrão caso a API esteja acordando ou bloqueada por CORS
+      if (locais.length > 0) {
+        setAgendamentos([...locais, ...HISTORICO_AGENDAMENTOS_PADRAO]);
+      }
     } finally {
       setCarregando(false);
     }

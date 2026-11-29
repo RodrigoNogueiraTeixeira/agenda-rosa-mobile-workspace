@@ -269,6 +269,11 @@ export const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
     borderColor: theme.colors.primary,
   },
+  timeSlotPillDisabled: {
+    backgroundColor: '#F3F4F6',
+    borderColor: '#E5E7EB',
+    opacity: 0.65,
+  },
   timeSlotText: {
     fontSize: 13,
     fontWeight: '600',
@@ -277,6 +282,16 @@ export const styles = StyleSheet.create({
   timeSlotTextSelected: {
     color: theme.colors.white,
     fontWeight: '700',
+  },
+  timeSlotTextDisabled: {
+    color: '#9CA3AF',
+    textDecorationLine: 'line-through',
+  },
+  timeSlotStatusSubtext: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#9CA3AF',
+    marginTop: 1,
   },
 
   // Campo de Observações
