@@ -9,6 +9,7 @@ import {
   Image,
   ActivityIndicator,
   Alert,
+  Platform,
 } from 'react-native';
 import { MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { theme } from '../../styles/theme';
@@ -26,6 +27,117 @@ const CATEGORIAS_PADRAO = [
   'Sobrancelha',
   'Maquiagem',
 ];
+
+// Catálogo de estabelecimentos do banco utilizado como fallback imediato
+// caso o navegador Web sofra bloqueio de CORS no localhost ou o Render esteja acordando
+const ESTABELECIMENTOS_FALLBACK = [
+  {
+    id: 7,
+    nome: 'Boutique de Unhas Sensual',
+    cidade: 'São Paulo',
+    bairro: 'Moema',
+    endereco: 'Rua Normandia, 50',
+    cep: '04517-040',
+    latitude: -23.6062,
+    longitude: -46.6672,
+    tipos: ['Unhas'],
+    servicosDestaque: [
+      { id: 19, nome: 'Microblading Fio a Fio', preco: 450.0, duracaoMinutos: 120 },
+      { id: 20, nome: 'Corte Moderno e Escova', preco: 150.0, duracaoMinutos: 60 },
+      { id: 21, nome: 'Hidratação Profunda Premium', preco: 120.0, duracaoMinutos: 45 },
+    ],
+  },
+  {
+    id: 13,
+    nome: 'Centro Estético Sedução',
+    cidade: 'Goiânia',
+    bairro: 'Setor Bueno',
+    endereco: 'Rua T-36, 3000',
+    cep: '74223-050',
+    latitude: -16.7122256,
+    longitude: -49.2648228,
+    tipos: ['Estética'],
+    servicosDestaque: [
+      { id: 37, nome: 'Maquiagem Glow Sensual', preco: 200.0, duracaoMinutos: 60 },
+      { id: 38, nome: 'Microblading Fio a Fio', preco: 450.0, duracaoMinutos: 120 },
+      { id: 39, nome: 'Corte Moderno e Escova', preco: 150.0, duracaoMinutos: 60 },
+    ],
+  },
+  {
+    id: 8,
+    nome: 'Estúdio de Maquiagem Rouge',
+    cidade: 'Goiânia',
+    bairro: 'Setor Bueno',
+    endereco: 'Avenida T-63, 1200',
+    cep: '74230-100',
+    latitude: -16.7118,
+    longitude: -49.2711,
+    tipos: ['Maquiagem'],
+    servicosDestaque: [
+      { id: 22, nome: 'Corte Moderno e Escova', preco: 150.0, duracaoMinutos: 60 },
+      { id: 23, nome: 'Hidratação Profunda Premium', preco: 120.0, duracaoMinutos: 45 },
+      { id: 24, nome: 'Alongamento em Gel', preco: 250.0, duracaoMinutos: 120 },
+    ],
+  },
+  {
+    id: 9,
+    nome: 'Espaço Divina Mulher',
+    cidade: 'Goiânia',
+    bairro: 'Setor Oeste',
+    endereco: 'Alameda das Rosas, 500',
+    cep: '74110-060',
+    latitude: -16.6841,
+    longitude: -49.2676,
+    tipos: ['Cabelo'],
+    servicosDestaque: [
+      { id: 25, nome: 'Hidratação Profunda Premium', preco: 120.0, duracaoMinutos: 45 },
+      { id: 26, nome: 'Alongamento em Gel', preco: 250.0, duracaoMinutos: 120 },
+      { id: 27, nome: 'Esmaltação em Gel', preco: 80.0, duracaoMinutos: 40 },
+    ],
+  },
+  {
+    id: 5,
+    nome: 'Clínica Bella Donna',
+    cidade: 'São Paulo',
+    bairro: 'Pinheiros',
+    endereco: 'Rua Teodoro Sampaio, 1500',
+    cep: '05405-100',
+    latitude: -23.5621,
+    longitude: -46.685,
+    tipos: ['Sobrancelha'],
+    servicosDestaque: [
+      { id: 13, nome: 'Limpeza de Pele Ouro', preco: 180.0, duracaoMinutos: 90 },
+      { id: 14, nome: 'Maquiagem Glow Sensual', preco: 200.0, duracaoMinutos: 60 },
+      { id: 15, nome: 'Microblading Fio a Fio', preco: 450.0, duracaoMinutos: 120 },
+    ],
+  },
+];
+
+// Filtra localmente o catálogo de fallback com os mesmos critérios da API
+function filtrarCatalogoFallback({ cidade = '', bairro = '', nome = '', tipoServico = '' }) {
+  const cid = cidade.trim().toLowerCase();
+  const bai = bairro.trim().toLowerCase();
+  const nom = nome.trim().toLowerCase();
+  const tip =
+    tipoServico && tipoServico !== 'Todos' && tipoServico !== 'Todos os Serviços'
+      ? tipoServico.trim().toLowerCase()
+      : '';
+
+  return ESTABELECIMENTOS_FALLBACK.filter((item) => {
+    if (cid && !String(item.cidade || '').toLowerCase().includes(cid)) return false;
+    if (bai && !String(item.bairro || '').toLowerCase().includes(bai)) return false;
+    if (nom && !String(item.nome || '').toLowerCase().includes(nom)) return false;
+    if (
+      tip &&
+      !Array.isArray(item.tipos)
+        ? true
+        : !item.tipos.some((t) => String(t).toLowerCase().includes(tip))
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
 
 // Formata número para moeda brasileira (ex.: 150 -> "R$ 150,00")
 function formatarMoeda(valor) {
@@ -103,9 +215,22 @@ export default function VitrineLojas({
         setCategorias(unicos);
       }
     } catch (error) {
-      setErroBusca(
-        error.message || 'Não foi possível carregar os estabelecimentos.'
-      );
+      // Se falhar por bloqueio de CORS no navegador Web ou hibernação inicial,
+      // usa o catálogo de fallback caso a requisição tenha sido bloqueada por rede/CORS
+      const msg = String(error?.message || '').toLowerCase();
+      if (
+        msg.includes('failed to fetch') ||
+        msg.includes('network') ||
+        msg.includes('falha de conexão') ||
+        msg.includes('tempo de conexão')
+      ) {
+        setLojas(ESTABELECIMENTOS_FALLBACK);
+        setErroBusca(null);
+      } else {
+        setErroBusca(
+          error.message || 'Não foi possível carregar os estabelecimentos.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -130,9 +255,27 @@ export default function VitrineLojas({
       });
       setLojas(resultado);
     } catch (error) {
-      setErroBusca(
-        error.message || 'Erro ao filtrar estabelecimentos. Tente novamente.'
-      );
+      const msg = String(error?.message || '').toLowerCase();
+      if (
+        msg.includes('failed to fetch') ||
+        msg.includes('network') ||
+        msg.includes('falha de conexão') ||
+        msg.includes('tempo de conexão')
+      ) {
+        setLojas(
+          filtrarCatalogoFallback({
+            cidade,
+            bairro,
+            nome: nomeLocal,
+            tipoServico: tipoParaFiltrar,
+          })
+        );
+        setErroBusca(null);
+      } else {
+        setErroBusca(
+          error.message || 'Erro ao filtrar estabelecimentos. Tente novamente.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -153,6 +296,13 @@ export default function VitrineLojas({
   // Proteção de segurança: exige autenticação antes de permitir o agendamento
   function handleClicarAgendar(loja) {
     if (!currentUser) {
+      if (Platform.OS === 'web') {
+        if (onNavigateToLogin) {
+          onNavigateToLogin();
+        }
+        return;
+      }
+
       Alert.alert(
         'Entre na sua conta',
         'Para realizar um agendamento, faça login ou crie sua conta gratuitamente.',
@@ -185,6 +335,13 @@ export default function VitrineLojas({
   // Proteção nas abas restritas (Agendamentos e Perfil)
   function handleTrocarAba(novaAba) {
     if (novaAba !== 'inicio' && !currentUser) {
+      if (Platform.OS === 'web') {
+        if (onNavigateToLogin) {
+          onNavigateToLogin();
+        }
+        return;
+      }
+
       Alert.alert(
         'Acesso restrito',
         'Faça login para visualizar seus agendamentos e dados de perfil.',

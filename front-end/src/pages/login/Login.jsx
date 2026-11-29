@@ -45,7 +45,14 @@ export default function Login({
     try {
       // Dispara a requisição HTTP POST para o Spring Boot
       const response = await authService.login(emailOrUser, password);
-      
+
+      if (Platform.OS === 'web') {
+        if (onLoginSuccess) {
+          onLoginSuccess(response);
+        }
+        return;
+      }
+
       Alert.alert(
         'Login realizado!',
         `Bem-vinda(o), ${response.nome || 'Cliente'}!`,

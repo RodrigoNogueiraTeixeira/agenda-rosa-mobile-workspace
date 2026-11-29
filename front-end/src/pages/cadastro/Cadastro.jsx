@@ -83,6 +83,13 @@ export default function Cadastro({ onVoltarParaLogin, onCadastroSuccess }) {
         telefone,
       });
 
+      if (Platform.OS === 'web') {
+        if (onCadastroSuccess) {
+          onCadastroSuccess(response);
+        }
+        return;
+      }
+
       Alert.alert(
         'Conta criada com sucesso!',
         `Bem-vinda(o) ao Agenda Rosa, ${response.nome || nome.trim()}!`,
