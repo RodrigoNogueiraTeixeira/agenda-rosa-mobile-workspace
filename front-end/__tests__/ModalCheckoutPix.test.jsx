@@ -1,8 +1,13 @@
 import React from 'react';
 import { Alert, Linking } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import ModalCheckoutPix from '../src/components/modal-checkout-pix';
 import { pagamentoService } from '../src/services/pagamento-service';
+
+jest.mock('expo-clipboard', () => ({
+  setStringAsync: jest.fn().mockResolvedValue(true),
+}));
 
 jest.mock('@expo/vector-icons', () => ({
   Feather: 'Feather',
@@ -89,6 +94,9 @@ describe('Checkout Pix do Mercado Pago (SCRUM-32)', () => {
 
     // Copia o código Pix
     await fireEvent.press(screen.getByText('Copiar'));
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(
+      '00020126580014br.gov.bcb.pix.copiaecola'
+    );
     expect(Alert.alert).toHaveBeenCalledWith(
       'Código Pix Copiado!',
       expect.stringContaining('Mercado Pago foi copiado')

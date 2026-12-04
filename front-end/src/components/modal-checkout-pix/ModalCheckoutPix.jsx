@@ -11,6 +11,7 @@ import {
   Alert,
   Platform,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { theme } from '../../styles/theme';
 import { styles } from './styles';
@@ -94,15 +95,20 @@ export default function ModalCheckoutPix({
         navigator.clipboard
       ) {
         await navigator.clipboard.writeText(codigoPix);
+      } else {
+        await Clipboard.setStringAsync(codigoPix);
       }
+      setCopiado(true);
+      Alert.alert(
+        'Código Pix Copiado!',
+        'O código Pix Copia e Cola do Mercado Pago foi copiado. Abra o aplicativo do seu banco para concluir o pagamento.'
+      );
     } catch {
-      // Ignora erro de permissão de clipboard no navegador
+      Alert.alert(
+        'Não foi possível copiar',
+        'Não conseguimos acessar a área de transferência. Use o QR Code ou abra o link do Mercado Pago.'
+      );
     }
-    setCopiado(true);
-    Alert.alert(
-      'Código Pix Copiado!',
-      'O código Pix Copia e Cola do Mercado Pago foi copiado. Abra o aplicativo do seu banco para concluir o pagamento.'
-    );
   }
 
   // Abre o link externo (ticketUrl) do Mercado Pago se disponível
