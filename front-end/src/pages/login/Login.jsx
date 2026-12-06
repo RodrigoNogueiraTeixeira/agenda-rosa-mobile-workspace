@@ -29,6 +29,7 @@ export default function Login({
   const [password, setPassword] = useState('');           // Guarda o texto do campo "Senha"
   const [showPassword, setShowPassword] = useState(false); // Alterna entre mostrar (true) e ocultar (false) a senha
   const [loading, setLoading] = useState(false);           // Controla o indicador de carregamento (spinner) do botão
+  const [erroLogin, setErroLogin] = useState('');         // Mensagem de erro exibida diretamente no card
 
   // FUNÇÃO: Executada ao clicar no botão "Entrar"
   // 1. Valida se os campos foram preenchidos
@@ -37,10 +38,13 @@ export default function Login({
   async function handleLogin() {
     // Validação básica: não permite campos em branco
     if (!emailOrUser.trim() || !password.trim()) {
-      Alert.alert('Atenção', 'Por favor, preencha o email e a senha.');
+      const msgVazio = 'Por favor, preencha o email e a senha.';
+      setErroLogin(msgVazio);
+      Alert.alert('Atenção', msgVazio);
       return;
     }
 
+    setErroLogin('');
     setLoading(true); // Ativa o spinner no botão para indicar processamento
     try {
       // Dispara a requisição HTTP POST para o Spring Boot
@@ -65,10 +69,14 @@ export default function Login({
       );
     } catch (error) {
       // Exibe mensagem de erro caso o usuário erre a senha ou o servidor falhe
-      Alert.alert(
-        'Erro ao entrar',
-        error.message || 'Verifique suas credenciais e tente novamente.'
-      );
+      const msgBruta = String(error?.message || '');
+      const msgAmigavel =
+        msgBruta.toLowerCase().includes('failed to fetch')
+          ? 'Não foi possível validar suas credenciais no servidor (verifique sua conexão ou liberação de CORS na Web).'
+          : msgBruta || 'E-mail ou senha incorretos. Verifique suas credenciais.';
+
+      setErroLogin(msgAmigavel);
+      Alert.alert('Erro ao entrar', msgAmigavel);
     } finally {
       setLoading(false); // Desativa o spinner, reabilitando os botões
     }
@@ -111,7 +119,10 @@ export default function Login({
                 placeholder="Digite seu email ou usuário"
                 placeholderTextColor={theme.colors.placeholder}
                 value={emailOrUser}
-                onChangeText={setEmailOrUser}
+                onChangeText={(txt) => {
+                  setEmailOrUser(txt);
+                  if (erroLogin) setErroLogin('');
+                }}
                 autoCapitalize="none"
                 keyboardType="email-address"
                 editable={!loading}
@@ -127,7 +138,10 @@ export default function Login({
                   placeholder="Digite sua senha"
                   placeholderTextColor={theme.colors.placeholder}
                   value={password}
-                  onChangeText={setPassword}
+                  onChangeText={(txt) => {
+                    setPassword(txt);
+                    if (erroLogin) setErroLogin('');
+                  }}
                   secureTextEntry={!showPassword} // Oculta os caracteres com bolinhas se showPassword for false
                   autoCapitalize="none"
                   editable={!loading}
@@ -145,6 +159,18 @@ export default function Login({
                 </TouchableOpacity>
               </View>
             </View>
+
+            {/* Alerta visual de erro (visível tanto no Mobile quanto na Web) */}
+            {erroLogin ? (
+              <View style={styles.errorBanner}>
+                <MaterialCommunityIcons
+                  name="alert-circle-outline"
+                  size={18}
+                  color="#B91C1C"
+                />
+                <Text style={styles.errorBannerText}>{erroLogin}</Text>
+              </View>
+            ) : null}
 
             {/* Botão Principal: Entrar */}
             <TouchableOpacity

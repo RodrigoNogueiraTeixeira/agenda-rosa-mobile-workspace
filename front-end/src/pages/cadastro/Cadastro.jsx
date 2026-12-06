@@ -101,10 +101,10 @@ export default function Cadastro({ onVoltarParaLogin, onCadastroSuccess }) {
         ]
       );
     } catch (error) {
-      Alert.alert(
-        'Erro ao cadastrar',
-        error.message || 'Não foi possível concluir seu cadastro. Tente novamente.'
-      );
+      const msgErro =
+        error.message || 'Não foi possível concluir seu cadastro. Tente novamente.';
+      setErros((prev) => ({ ...prev, geral: msgErro }));
+      Alert.alert('Erro ao cadastrar', msgErro);
     } finally {
       setLoading(false);
     }
@@ -346,6 +346,24 @@ export default function Cadastro({ onVoltarParaLogin, onCadastroSuccess }) {
                 <Text style={styles.termsErrorText}>{erros.termos}</Text>
               ) : null}
             </View>
+
+            {erros.geral ? (
+              <View
+                style={{
+                  backgroundColor: '#FEF2F2',
+                  borderWidth: 1,
+                  borderColor: '#FECACA',
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  marginBottom: 12,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, color: '#B91C1C', fontWeight: '600' }}>
+                  {erros.geral}
+                </Text>
+              </View>
+            ) : null}
 
             {/* Botão Cadastrar */}
             <TouchableOpacity

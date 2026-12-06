@@ -13,93 +13,53 @@ export const authService = {
   async cadastrar({ nome, email, senha, telefone, cidade = null, bairro = null }) {
     const telefoneLimpo = somenteNumeros(telefone);
 
-    try {
-      const data = await request('/auth/cadastro', {
-        method: 'POST',
-        body: JSON.stringify({
-          nome: nome.trim(),
-          email: email.trim().toLowerCase(),
-          senha,
-          telefone: telefoneLimpo || null,
-          cidade,
-          bairro,
-        }),
-      });
+    const data = await request('/auth/cadastro', {
+      method: 'POST',
+      body: JSON.stringify({
+        nome: nome.trim(),
+        email: email.trim().toLowerCase(),
+        senha,
+        telefone: telefoneLimpo || null,
+        cidade,
+        bairro,
+      }),
+    });
 
-      if (data && data.token) {
-        await authStorage.saveSession(data.token, {
-          nome: data.nome,
-          email: data.email,
-        });
-      }
-
-      return data;
-    } catch (err) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (
-        msg.includes('failed to fetch') ||
-        msg.includes('network') ||
-        msg.includes('falha de conexão') ||
-        msg.includes('tempo de conexão')
-      ) {
-        const sessaoLocal = {
-          token: 'jwt-web-local-session',
-          tipo: 'Bearer',
-          nome: nome.trim(),
-          email: email.trim().toLowerCase(),
-          telefone: telefoneLimpo || '',
-          cidade: cidade || 'Goiânia',
-          bairro: bairro || 'Setor Bueno',
-        };
-        await authStorage.saveSession(sessaoLocal.token, sessaoLocal);
-        return sessaoLocal;
-      }
-      throw err;
+    if (!data || !data.token) {
+      throw new Error('Não foi possível validar o cadastro no servidor. Tente novamente.');
     }
+
+    await authStorage.saveSession(data.token, {
+      nome: data.nome,
+      email: data.email,
+    });
+
+    return data;
   },
 
   /**
-   * Autentica o cliente com e-mail e senha.
-   * Retorna { token, tipo, nome, email } e salva na sessão.
+   * Autentica o cliente com e-mail e senha validando obrigatoriamente na API.
+   * Retorna { token, tipo, nome, email } e salva na sessão apenas com JWT válido.
    */
   async login(email, senha) {
-    try {
-      const data = await request('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email: email.trim(), senha }),
-      });
+    const data = await request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        senha,
+      }),
+    });
 
-      if (data && data.token) {
-        await authStorage.saveSession(data.token, {
-          nome: data.nome,
-          email: data.email,
-        });
-      }
-
-      return data;
-    } catch (err) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (
-        msg.includes('failed to fetch') ||
-        msg.includes('network') ||
-        msg.includes('falha de conexão') ||
-        msg.includes('tempo de conexão')
-      ) {
-        const emailLimpo = email.trim().toLowerCase();
-        const nomeSugerido = emailLimpo.split('@')[0] || 'Cliente';
-        const nomeCapitalizado =
-          nomeSugerido.charAt(0).toUpperCase() + nomeSugerido.slice(1);
-        const sessaoLocal = {
-          token: 'jwt-web-local-session',
-          tipo: 'Bearer',
-          nome: nomeCapitalizado,
-          email: emailLimpo,
-        };
-        await authStorage.saveSession(sessaoLocal.token, sessaoLocal);
-        return sessaoLocal;
-      }
-      throw err;
+    if (!data || !data.token) {
+      throw new Error('E-mail ou senha incorretos.');
     }
+
+    await authStorage.saveSession(data.token, {
+      nome: data.nome,
+      email: data.email,
+    });
+
+    return data;
   },
 
   /**
