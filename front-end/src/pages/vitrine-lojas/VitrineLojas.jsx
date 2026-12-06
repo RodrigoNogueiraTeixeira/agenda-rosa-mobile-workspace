@@ -17,6 +17,7 @@ import { styles } from './styles';
 import { estabelecimentoService } from '../../services/estabelecimento-service';
 import MeusAgendamentos from '../meus-agendamentos';
 import PerfilCliente from '../perfil-cliente';
+import AssistenteRosaFAB from '../../components/assistente-rosa-fab';
 
 // Lista padrão de categorias exibidas nas pílulas de filtro
 const CATEGORIAS_PADRAO = [
@@ -830,6 +831,13 @@ export default function VitrineLojas({
           onLogout={onLogout}
         />
       )}
+
+      {/* Botão Flutuante e Chat Interativo da Rosa IA (Mobile Fullscreen / Tablet Widget) */}
+      <AssistenteRosaFAB
+        currentUser={currentUser}
+        onSelecionarLoja={handleClicarAgendar}
+        onIrParaAgendamentos={() => handleTrocarAba('agendamentos')}
+      />
 
       {/* Barra de Navegação Inferior */}
       <View style={styles.bottomBar}>
