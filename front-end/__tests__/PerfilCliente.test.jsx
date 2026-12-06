@@ -27,6 +27,7 @@ jest.mock('../src/services/avaliacao-service', () => ({
 jest.mock('../src/services/agendamento-service', () => ({
   agendamentoService: {
     listarMeusAgendamentos: jest.fn(),
+    obterAgendamentosLocais: jest.fn(() => []),
   },
 }));
 
@@ -128,5 +129,34 @@ describe('Tela de Perfil do Cliente (SCRUM-35)', () => {
 
     await fireEvent.press(screen.getByText('Sair da Conta'));
     expect(onLogout).toHaveBeenCalled();
+  });
+
+  it('exibe perfil limpo sem agendamentos ou avaliações fictícias para uma conta nova', async () => {
+    authService.getPerfilMe.mockResolvedValueOnce({
+      id: 99,
+      nome: 'Nova Cliente',
+      email: 'nova@agendarosa.com',
+      telefone: '',
+      cidade: '',
+      bairro: '',
+    });
+    avaliacaoService.listarMinhasAvaliacoes.mockResolvedValueOnce([]);
+    agendamentoService.listarMeusAgendamentos.mockResolvedValueOnce([]);
+
+    await render(
+      <PerfilCliente
+        currentUser={{ nome: 'Nova Cliente', email: 'nova@agendarosa.com' }}
+      />
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Você ainda não enviou avaliações de atendimentos.')
+      ).toBeTruthy();
+    });
+
+    expect(screen.getByText('Não informado')).toBeTruthy();
+    expect(screen.getByText('Não informada')).toBeTruthy();
+    expect(screen.getByText('—')).toBeTruthy();
   });
 });

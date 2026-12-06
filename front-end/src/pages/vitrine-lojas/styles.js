@@ -251,8 +251,7 @@ export const styles = StyleSheet.create({
   chipsContainer: {
     flexDirection: 'row',
     gap: 8,
-    paddingVertical: 6,
-    marginBottom: 12,
+    paddingVertical: 2,
   },
   chip: {
     flexDirection: 'row',
