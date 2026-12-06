@@ -188,7 +188,7 @@ export default function Agendamento({
   const [carregandoDados, setCarregandoDados] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [checkoutPixVisivel, setCheckoutPixVisivel] = useState(false);
-  const [agendamentoIdCriado, setAgendamentoIdCriado] = useState(1);
+  const [agendamentoIdCriado, setAgendamentoIdCriado] = useState(null);
   const [respostasAgendamento, setRespostasAgendamento] = useState(null);
 
   // Carrega serviços completos, profissionais do estabelecimento e coordenadas pelo CEP (se necessário)
@@ -403,36 +403,92 @@ export default function Agendamento({
       });
 
       const nomesServicos = servicosMarcados.map((s) => s.nome).join(', ');
-      const primeiroAgendamentoId =
-        (Array.isArray(respostas) && respostas[0]?.id) || 1;
+      let primeiroAgendamentoId =
+        Array.isArray(respostas) && respostas[0]?.id ? respostas[0].id : null;
+
+      // Como o POST /agendamentos é assíncrono (RabbitMQ) e retorna protocolo sem id,
+      // aguarda o consumidor gravar no banco e busca EXATAMENTE o agendamento recém-criado.
+      if (
+        !primeiroAgendamentoId &&
+        typeof agendamentoService.listarMeusAgendamentos === 'function'
+      ) {
+        const servicoPrincipalId = Number(servicosSelecionadosIds[0]);
+        const profId = Number(profissionalSelecionado.id);
+
+        for (let tentativa = 0; tentativa < 5; tentativa += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 750));
+          try {
+            const lista = await agendamentoService.listarMeusAgendamentos();
+            if (Array.isArray(lista)) {
+              const candidatos = lista
+                .filter(
+                  (a) =>
+                    Number(a?.servicoId) === servicoPrincipalId &&
+                    Number(a?.profissionalId) === profId &&
+                    a?.data === dataISO &&
+                    a?.horarioInicio === horarioSelecionado &&
+                    String(a?.status || '')
+                      .toLowerCase()
+                      .includes('aguardando')
+                )
+                .sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+
+              if (candidatos[0]?.id) {
+                primeiroAgendamentoId = candidatos[0].id;
+                break;
+              }
+            }
+          } catch {
+            // Tenta novamente enquanto a fila finaliza a gravação
+          }
+        }
+      }
 
       setAgendamentoIdCriado(primeiroAgendamentoId);
       setRespostasAgendamento(respostas);
 
-      // Abre a tela/modal de Checkout Pix do Mercado Pago na etapa final do agendamento (SCRUM-32)
-      setCheckoutPixVisivel(true);
+      // Só abre o Checkout Pix automaticamente se o ID real da reserva já estiver disponível
+      if (primeiroAgendamentoId) {
+        setCheckoutPixVisivel(true);
+      }
 
       Alert.alert(
         'Agendamento Confirmado!',
-        `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi registrado com sucesso! Prossiga para o Checkout Pix do Mercado Pago.`,
-        [
-          {
-            text: 'Ir para Checkout Pix',
-            onPress: () => setCheckoutPixVisivel(true),
-          },
-          {
-            text: 'Concluir',
-            style: 'cancel',
-            onPress: () => {
-              setCheckoutPixVisivel(false);
-              if (onAgendamentoConcluido) {
-                onAgendamentoConcluido(respostas);
-              } else if (onVoltar) {
-                onVoltar();
-              }
-            },
-          },
-        ]
+        primeiroAgendamentoId
+          ? `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi registrado com sucesso! Prossiga para o Checkout Pix do Mercado Pago.`
+          : `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi enviado para processamento! Acesse "Meus Agendamentos" para realizar o pagamento via Pix.`,
+        primeiroAgendamentoId
+          ? [
+              {
+                text: 'Ir para Checkout Pix',
+                onPress: () => setCheckoutPixVisivel(true),
+              },
+              {
+                text: 'Concluir',
+                style: 'cancel',
+                onPress: () => {
+                  setCheckoutPixVisivel(false);
+                  if (onAgendamentoConcluido) {
+                    onAgendamentoConcluido(respostas);
+                  } else if (onVoltar) {
+                    onVoltar();
+                  }
+                },
+              },
+            ]
+          : [
+              {
+                text: 'Ir para Meus Agendamentos',
+                onPress: () => {
+                  setCheckoutPixVisivel(false);
+                  if (onAgendamentoConcluido) {
+                    onAgendamentoConcluido(respostas);
+                  } else if (onVoltar) {
+                    onVoltar();
+                  }
+                },
+              },
+            ]
       );
     } catch (error) {
       Alert.alert(

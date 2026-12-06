@@ -193,4 +193,36 @@ class PagamentoServiceTest {
         verify(pagamentoRepository, times(1)).save(argThat(p -> "reembolsado".equals(p.getStatus())));
         verify(agendamentoRepository, times(1)).save(argThat(a -> "Cancelado".equals(a.getStatus())));
     }
+
+    @Test
+    @DisplayName("Deve rejeitar e não salvar como pendente quando o Mercado Pago retornar rejected_high_risk")
+    void gerarPixParaAgendamento_RejectedHighRisk_DeveLancarExcecaoSemSalvar() {
+        String email = "cliente@teste.com";
+        Cliente cliente = new Cliente(1, "Rodrigo Nogueira", email, "senha", "629999", "GO", "Bueno");
+
+        Agendamento agendamento = new Agendamento();
+        agendamento.setId(12);
+        agendamento.setClienteId(1);
+        agendamento.setTotal(1.0);
+        agendamento.setStatus("Aguardando Pagamento");
+        agendamento.setEstabelecimentoNome("Salão Teste Pix");
+
+        MercadoPagoPixResultado mpRejeitado = new MercadoPagoPixResultado(
+                "193402362718", "rejected", "rejected_high_risk",
+                "00020126360014br.gov.bcb.pix...", null,
+                "https://ticket.com", "agenda-rosa-12"
+        );
+
+        when(clienteRepository.findByEmail(email)).thenReturn(Optional.of(cliente));
+        when(agendamentoRepository.findById(12)).thenReturn(Optional.of(agendamento));
+        when(pagamentoRepository.findByAgendamentoId(12)).thenReturn(Optional.empty());
+        when(mercadoPagoClient.criarPix(any(), any(), any(), any(), any())).thenReturn(mpRejeitado);
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                pagamentoService.gerarPixParaAgendamento(email, 12)
+        );
+
+        assertTrue(ex.getMessage().contains("rejected_high_risk"));
+        verify(pagamentoRepository, never()).save(any(Pagamento.class));
+    }
 }

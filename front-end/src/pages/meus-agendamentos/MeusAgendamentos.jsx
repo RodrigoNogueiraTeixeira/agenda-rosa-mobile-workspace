@@ -678,7 +678,7 @@ export default function MeusAgendamentos({ onIrParaVitrine }) {
       {/* Modal de Checkout Pix do Mercado Pago (SCRUM-32) para agendamentos pendentes */}
       <ModalCheckoutPix
         visible={modalCheckoutAberto}
-        agendamentoId={agendamentoParaPagar?.id || 1}
+        agendamentoId={agendamentoParaPagar?.id || null}
         nomeEstabelecimento={
           agendamentoParaPagar?.estabelecimentoNome ||
           'Espaço Glow Sobrancelhas & Unhas'

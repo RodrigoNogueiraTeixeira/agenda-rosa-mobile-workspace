@@ -110,4 +110,32 @@ describe('Checkout Pix do Mercado Pago (SCRUM-32)', () => {
       expect.any(Array)
     );
   });
+
+  it('exibe o erro real da API quando falha ao gerar o Pix em vez de mostrar um código falso', async () => {
+    pagamentoService.gerarPix.mockRejectedValueOnce(
+      new Error('O Mercado Pago bloqueou esta cobrança Pix pelo antifraude (rejected_high_risk).')
+    );
+
+    await render(
+      <ModalCheckoutPix
+        visible
+        agendamentoId={12}
+        nomeEstabelecimento="Salão Teste Pix"
+        resumoServicos="Serviço Teste Pix 1 Real"
+        valorTotal={1.0}
+        onClose={jest.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'O Mercado Pago bloqueou esta cobrança Pix pelo antifraude (rejected_high_risk).'
+        )
+      ).toBeTruthy();
+    });
+
+    expect(screen.queryByText('Copiar')).toBeNull();
+    expect(screen.getByText('Tentar novamente')).toBeTruthy();
+  });
 });
