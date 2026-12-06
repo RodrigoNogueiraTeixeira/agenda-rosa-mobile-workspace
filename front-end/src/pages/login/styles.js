@@ -119,6 +119,26 @@ export const styles = StyleSheet.create({
     color: '#1F2937',
     fontWeight: '500',
   },
+  // Banner de erro exibido no card quando a senha/credencial é inválida ou falha a conexão
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: theme.borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#B91C1C',
+    fontWeight: '600',
+    lineHeight: 18,
+  },
   // Botão principal "Entrar" com cor rosa vibrante e cantos arredondados
   submitButton: {
     backgroundColor: theme.colors.primary,
