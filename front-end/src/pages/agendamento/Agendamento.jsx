@@ -261,14 +261,9 @@ export default function Agendamento({
     }
   }
 
-  // Alterna a seleção (checkbox) de 1 ou mais serviços
+  // Seleciona o serviço desejado (seleção única para evitar conflito de horário no mesmo agendamento)
   function handleAlternarServico(servicoId) {
-    setServicosSelecionadosIds((atuais) => {
-      if (atuais.includes(servicoId)) {
-        return atuais.filter((id) => id !== servicoId);
-      }
-      return [...atuais, servicoId];
-    });
+    setServicosSelecionadosIds([servicoId]);
   }
 
   // Lista os objetos de serviços que estão marcados
@@ -574,7 +569,7 @@ export default function Agendamento({
               />
               <Text style={styles.servicesTitle}>Serviços Prestados</Text>
             </View>
-            <Text style={styles.servicesHint}>Selecione 1 ou mais</Text>
+            <Text style={styles.servicesHint}>Selecione o serviço</Text>
           </View>
 
           {carregandoDados ? (

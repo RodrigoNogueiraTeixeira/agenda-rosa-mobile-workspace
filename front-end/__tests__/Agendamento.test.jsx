@@ -60,7 +60,7 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     );
   });
 
-  it('exibe os serviços do estabelecimento e soma o valor total ao selecionar 1 ou mais serviços', async () => {
+  it('exibe os serviços do estabelecimento e atualiza o valor total ao selecionar outro serviço', async () => {
     await render(<Agendamento loja={LOJA_EXEMPLO} />);
 
     await waitFor(() => {
@@ -70,9 +70,9 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     // Primeiro serviço (R$ 450,00) já inicia selecionado
     expect(screen.getByText('Total: R$ 450,00')).toBeTruthy();
 
-    // Seleciona também o segundo serviço (R$ 150,00) -> Total deve ir para R$ 600,00
+    // Seleciona o segundo serviço (R$ 150,00) -> substitui a seleção e Total vai para R$ 150,00
     await fireEvent.press(screen.getByText('Corte Moderno e Escova'));
-    expect(screen.getByText('Total: R$ 600,00')).toBeTruthy();
+    expect(screen.getByText('Total: R$ 150,00')).toBeTruthy();
   });
 
   it('permite escolher horário e confirmar o agendamento enviando os serviços escolhidos', async () => {
