@@ -4,16 +4,19 @@ import { theme } from '../../styles/theme';
 export const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+    width: '100%',
     backgroundColor: theme.colors.background,
     paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 8 : 8,
+    overflow: 'hidden',
   },
 
   // Barra Superior Fixa (Logo, Sino e Botão Deslogar/Entrar)
   topBar: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     backgroundColor: theme.colors.white,
     borderBottomWidth: 1,
@@ -23,6 +26,7 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 1,
   },
   brandTitle: {
     fontSize: 18,
@@ -32,7 +36,8 @@ export const styles = StyleSheet.create({
   topActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 10,
+    flexShrink: 0,
   },
   bellButton: {
     position: 'relative',
@@ -62,26 +67,30 @@ export const styles = StyleSheet.create({
 
   // Conteúdo Rolável
   scrollContent: {
-    paddingHorizontal: 18,
-    paddingTop: 16,
+    width: '100%',
+    paddingHorizontal: 14,
+    paddingTop: 14,
     paddingBottom: 28,
   },
 
   // Banner de Boas-vindas
   heroBanner: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: '#FDF0F5',
     borderRadius: theme.borderRadius.xl,
-    padding: 18,
-    marginBottom: 18,
+    padding: 16,
+    marginBottom: 16,
     borderWidth: 1,
     borderColor: '#FADCE8',
+    overflow: 'hidden',
   },
   heroTextColumn: {
     flex: 1,
-    paddingRight: 12,
+    minWidth: 0,
+    paddingRight: 10,
   },
   greetingPill: {
     flexDirection: 'row',
@@ -100,25 +109,26 @@ export const styles = StyleSheet.create({
     color: theme.colors.primary,
   },
   heroTitle: {
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: '700',
     color: theme.colors.text,
-    lineHeight: 25,
+    lineHeight: 24,
     marginBottom: 6,
   },
   heroSubtitle: {
-    fontSize: 12.5,
+    fontSize: 12,
     color: theme.colors.textSecondary,
-    lineHeight: 18,
+    lineHeight: 17,
   },
   heroIllustrationBox: {
-    width: 78,
-    height: 82,
+    width: 68,
+    height: 74,
+    flexShrink: 0,
     backgroundColor: theme.colors.white,
-    borderRadius: 18,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 10,
+    padding: 8,
     borderWidth: 1,
     borderColor: '#FCE7EE',
   },
@@ -147,12 +157,14 @@ export const styles = StyleSheet.create({
 
   // Card de Filtros de Busca
   filterCard: {
+    width: '100%',
     backgroundColor: theme.colors.white,
     borderRadius: theme.borderRadius.xl,
-    padding: 18,
-    marginBottom: 22,
+    padding: 16,
+    marginBottom: 20,
     borderWidth: 1,
     borderColor: '#FCE7EE',
+    overflow: 'hidden',
     ...Platform.select({
       ios: {
         shadowColor: '#C2185B',
@@ -679,20 +691,23 @@ export const styles = StyleSheet.create({
 
   // Barra de Navegação Inferior (Início, Agendamentos, Perfil)
   bottomBar: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
     backgroundColor: theme.colors.white,
     paddingVertical: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: 10,
     borderTopWidth: 1,
     borderTopColor: '#FCE7EE',
   },
   tabButton: {
+    flex: 1,
+    maxWidth: 120,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 6,
-    paddingHorizontal: 18,
+    paddingHorizontal: 8,
     borderRadius: 14,
     gap: 2,
   },
@@ -703,6 +718,7 @@ export const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '500',
     color: theme.colors.textSecondary,
+    textAlign: 'center',
   },
   tabLabelActive: {
     color: theme.colors.primary,

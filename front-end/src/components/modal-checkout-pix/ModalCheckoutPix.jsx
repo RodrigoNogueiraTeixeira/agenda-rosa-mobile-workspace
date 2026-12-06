@@ -132,6 +132,16 @@ export default function ModalCheckoutPix({
   // Confirma a finalização na tela de checkout e redireciona o cliente
   function handleConfirmarPagamentoRealizado() {
     setPagamentoConfirmado(true);
+
+    if (Platform.OS === 'web') {
+      if (onPagamentoConcluido) {
+        onPagamentoConcluido(dadosPix);
+      } else if (onClose) {
+        onClose();
+      }
+      return;
+    }
+
     Alert.alert(
       'Reserva e Checkout Concluídos!',
       `Seu agendamento em ${nomeEstabelecimento} foi registrado. Assim que o Mercado Pago processar o Pix via Webhook, o status será atualizado para Confirmado!`,

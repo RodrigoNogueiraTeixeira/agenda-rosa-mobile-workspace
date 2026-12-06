@@ -287,6 +287,12 @@ export const styles = StyleSheet.create({
     fontWeight: '600',
     textDecorationLine: 'line-through',
   },
+  timeSlotStatusSubtext: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#B91C1C',
+    marginTop: 1,
+  },
   timeSlotLegendRow: {
     flexDirection: 'row',
     alignItems: 'center',

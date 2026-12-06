@@ -74,14 +74,18 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     });
   });
 
-  it('exibe os serviços do estabelecimento, permite selecionar múltiplos serviços e envia a duração total na busca de horários', async () => {
+  it('exibe os serviços do estabelecimento desmarcados inicialmente, permite selecionar múltiplos serviços e envia a duração total na busca de horários', async () => {
     await render(<Agendamento loja={LOJA_EXEMPLO} />);
 
     await waitFor(() => {
       expect(screen.getByText('Microblading Fio a Fio')).toBeTruthy();
     });
 
-    // Primeiro serviço (R$ 450,00, 120 min) já inicia selecionado
+    // Inicia sem nenhum serviço selecionado (Total: R$ 0,00)
+    expect(screen.getByText('Total: R$ 0,00')).toBeTruthy();
+
+    // Seleciona o primeiro serviço (R$ 450,00, 120 min)
+    await fireEvent.press(screen.getByText('Microblading Fio a Fio'));
     expect(screen.getByText('Total: R$ 450,00')).toBeTruthy();
 
     // Seleciona também o segundo serviço (R$ 150,00, 60 min) -> Total R$ 600,00 e duração total 180 min
@@ -100,7 +104,7 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     });
   });
 
-  it('permite escolher horário e confirmar o agendamento enviando os serviços escolhidos', async () => {
+  it('permite escolher serviço, profissional, horário e confirmar o agendamento enviando os dados escolhidos', async () => {
     agendamentoService.criarMultiplosAgendamentos.mockResolvedValueOnce([
       { protocolo: 'abc-123', status: 'PROCESSANDO' },
     ]);
@@ -117,10 +121,24 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
       expect(screen.getByText('Microblading Fio a Fio')).toBeTruthy();
     });
 
-    // Escolhe o horário 14:00
+    // 1. Escolhe o serviço Microblading Fio a Fio
+    await fireEvent.press(screen.getByText('Microblading Fio a Fio'));
+
+    // 2. Abre o dropdown de Profissional e seleciona Camila Rocha
+    await fireEvent.press(screen.getByText('Selecione um profissional'));
+    await fireEvent.press(
+      screen.getByText('Camila Rocha (Especialista Sobrancelhas)')
+    );
+
+    // 3. Abre o calendário e avança para o próximo mês (dia 15) para garantir horário futuro independente da hora em que o teste roda
+    await fireEvent.press(screen.getByLabelText('Selecionar data do agendamento'));
+    await fireEvent.press(screen.getByLabelText('Próximo mês'));
+    await fireEvent.press(screen.getByText('15'));
+
+    // 4. Escolhe o horário 14:00
     await fireEvent.press(screen.getByText('14:00'));
 
-    // Clica em Confirmar Agendamento
+    // 5. Clica em Confirmar Agendamento
     await fireEvent.press(screen.getByText('Confirmar Agendamento'));
 
     await waitFor(() => {
@@ -140,7 +158,7 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     );
   });
 
-  it('abre o Google Maps com as coordenadas da loja ao tocar em Ver no Maps', async () => {
+  it('abre o Google Maps com o endereço completo da loja ao tocar em Ver no Maps', async () => {
     await render(<Agendamento loja={LOJA_EXEMPLO} />);
 
     await waitFor(() => {
@@ -150,12 +168,21 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     await fireEvent.press(screen.getByText('Ver no Maps'));
 
     expect(Linking.openURL).toHaveBeenCalledWith(
-      expect.stringContaining('-23.6015,-46.6695')
+      expect.stringContaining(encodeURIComponent('Rua Normandia, 50'))
     );
   });
 
   it('marca horários ocupados e bloqueados como indisponíveis e exibe a contagem correta de livres', async () => {
     await render(<Agendamento loja={LOJA_EXEMPLO} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Microblading Fio a Fio')).toBeTruthy();
+    });
+
+    // Avança para uma data futura no calendário para que 14:00 e 16:30 estejam no futuro independente do relógio
+    await fireEvent.press(screen.getByLabelText('Selecionar data do agendamento'));
+    await fireEvent.press(screen.getByLabelText('Próximo mês'));
+    await fireEvent.press(screen.getByText('15'));
 
     await waitFor(() => {
       expect(screen.getByText('2 horários livres')).toBeTruthy();
