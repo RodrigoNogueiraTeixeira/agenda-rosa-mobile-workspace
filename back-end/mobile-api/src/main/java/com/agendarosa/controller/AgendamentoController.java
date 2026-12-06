@@ -67,6 +67,9 @@ public class AgendamentoController {
             throw new IllegalArgumentException("A data e horário do agendamento devem ser futuros.");
         }
 
+        // Validação fail-fast antes do RabbitMQ: bloqueia conflito de horário e vínculo inválido imediatamente
+        agendamentoService.validarDisponibilidadeParaEnfileiramento(emailCliente, dto);
+
         String protocolo = UUID.randomUUID().toString();
         String agora = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
 

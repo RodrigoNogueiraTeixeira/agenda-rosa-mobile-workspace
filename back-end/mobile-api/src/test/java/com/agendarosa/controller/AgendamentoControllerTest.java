@@ -140,6 +140,31 @@ class AgendamentoControllerTest {
     }
 
     @Test
+    @DisplayName("POST /api/v1/agendamentos deve rejeitar com 409 Conflict antes de enfileirar quando houver conflito de horário")
+    void deveRejeitarConflitoHorarioAntesDeEnfileirar() throws Exception {
+        String dataFutura = LocalDate.now().plusDays(5).toString();
+
+        CriarAgendamentoRequestDTO request = new CriarAgendamentoRequestDTO(
+                10, 5, dataFutura, "09:00", "Sem observações"
+        );
+
+        Authentication auth = new UsernamePasswordAuthenticationToken("digo@exemplo.com", null);
+
+        doThrow(new IllegalArgumentException("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário."))
+                .when(agendamentoService)
+                .validarDisponibilidadeParaEnfileiramento(eq("digo@exemplo.com"), any(CriarAgendamentoRequestDTO.class));
+
+        mockMvc.perform(post("/api/v1/agendamentos")
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.mensagem").value("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário."));
+
+        verify(agendamentoProducer, never()).enfileirarReserva(any(AgendamentoMensagemDTO.class));
+    }
+
+    @Test
     @DisplayName("POST /api/v1/agendamentos deve retornar 400 Bad Request se campos obrigatórios forem omitidos")
     void deveValidarCamposObrigatorios() throws Exception {
         CriarAgendamentoRequestDTO requestInvalido = new CriarAgendamentoRequestDTO(

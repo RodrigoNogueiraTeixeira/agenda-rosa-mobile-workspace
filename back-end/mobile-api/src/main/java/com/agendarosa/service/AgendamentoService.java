@@ -51,6 +51,62 @@ public class AgendamentoService {
     }
 
     /**
+     * Valida antecipadamente (fail-fast) as regras de negócio antes de enfileirar no RabbitMQ:
+     * data futura, cliente, serviço ativo, profissional ativo, vínculo de empresa e conflito de horário.
+     */
+    @Transactional(readOnly = true)
+    public void validarDisponibilidadeParaEnfileiramento(String emailCliente, CriarAgendamentoRequestDTO dto) {
+        LocalDate dataAgendamento = LocalDate.parse(dto.data());
+        LocalTime horarioInicio = LocalTime.parse(dto.horarioInicio(), TIME_FORMATTER);
+        LocalDateTime dataHoraCompleta = LocalDateTime.of(dataAgendamento, horarioInicio);
+
+        if (dataHoraCompleta.isBefore(LocalDateTime.now())) {
+            throw new IllegalArgumentException("A data e horário do agendamento devem ser futuros.");
+        }
+
+        clienteRepository.findByEmail(emailCliente)
+                .orElseThrow(() -> new IllegalArgumentException("Cliente autenticado não encontrado com o e-mail: " + emailCliente));
+
+        Servico servico = servicoRepository.findById(dto.servicoId())
+                .orElseThrow(() -> new IllegalArgumentException("Serviço não encontrado com ID: " + dto.servicoId()));
+
+        if (servico.getStatus() != null && servico.getStatus().equalsIgnoreCase("inativo")) {
+            throw new IllegalArgumentException("O serviço selecionado não está ativo no momento.");
+        }
+
+        Profissional profissional = profissionalRepository.findById(dto.profissionalId())
+                .orElseThrow(() -> new IllegalArgumentException("Profissional não encontrado com ID: " + dto.profissionalId()));
+
+        if (profissional.getAtivo() != null && profissional.getAtivo() == 0) {
+            throw new IllegalArgumentException("O profissional selecionado não está ativo para agendamentos.");
+        }
+
+        estabelecimentoRepository.findById(servico.getEstabelecimentoId())
+                .orElseThrow(() -> new IllegalArgumentException("Estabelecimento do serviço não encontrado."));
+
+        if (servico.getEmpresaId() != null && profissional.getEmpresaId() != null
+                && !servico.getEmpresaId().equals(profissional.getEmpresaId())) {
+            throw new IllegalArgumentException("O profissional selecionado não pertence ao estabelecimento deste serviço.");
+        }
+
+        int duracaoMinutos = (servico.getDuracaoMinutos() != null && servico.getDuracaoMinutos() > 0)
+                ? servico.getDuracaoMinutos()
+                : 60;
+        String horarioFimStr = horarioInicio.plusMinutes(duracaoMinutos).format(TIME_FORMATTER);
+
+        List<Agendamento> conflitos = agendamentoRepository.buscarConflitos(
+                profissional.getId(),
+                dto.data(),
+                dto.horarioInicio(),
+                horarioFimStr
+        );
+
+        if (!conflitos.isEmpty()) {
+            throw new IllegalArgumentException("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário.");
+        }
+    }
+
+    /**
      * Cria um novo agendamento com validação de disponibilidade e status "Aguardando Pagamento".
      */
     @Transactional
