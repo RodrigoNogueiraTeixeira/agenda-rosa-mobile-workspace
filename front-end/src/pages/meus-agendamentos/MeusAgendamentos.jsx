@@ -25,52 +25,6 @@ const FILTROS_HISTORICO = [
   'Cancelados',
 ];
 
-// Histórico padrão de agendamentos exibido como fallback caso a API demore ou não tenha registros iniciais
-export const HISTORICO_AGENDAMENTOS_PADRAO = [
-  {
-    id: 1,
-    estabelecimentoId: 1,
-    estabelecimentoNome: 'Boutique de Unhas Sensual',
-    nomeServico: 'Microblading Fio a Fio',
-    duracaoMinutos: 120,
-    nomeProfissional: 'Camila Rocha',
-    data: '2026-11-20',
-    horarioInicio: '14:00',
-    horarioFim: '16:00',
-    total: 450.0,
-    status: 'CONCLUIDO',
-    observacoes: 'Preferência por pigmento castanho médio natural.',
-  },
-  {
-    id: 2,
-    estabelecimentoId: 1,
-    estabelecimentoNome: 'Studio Bela Vista Estética',
-    nomeServico: 'Corte Moderno e Escova',
-    duracaoMinutos: 60,
-    nomeProfissional: 'Juliana Mendes',
-    data: '2026-11-22',
-    horarioInicio: '10:30',
-    horarioFim: '11:30',
-    total: 150.0,
-    status: 'Confirmado',
-    observacoes: '',
-  },
-  {
-    id: 3,
-    estabelecimentoId: 2,
-    estabelecimentoNome: 'Espaço Glow Sobrancelhas & Unhas',
-    nomeServico: 'Hidratação Profunda Premium',
-    duracaoMinutos: 45,
-    nomeProfissional: 'Fernanda Costa',
-    data: '2026-11-25',
-    horarioInicio: '16:30',
-    horarioFim: '17:15',
-    total: 120.0,
-    status: 'Aguardando Pagamento',
-    observacoes: '',
-  },
-];
-
 // Formata número para moeda brasileira (ex.: 150 -> "R$ 150,00")
 function formatarMoeda(valor) {
   const numero = Number(valor);
@@ -114,7 +68,7 @@ function classificarStatus(statusBruto) {
  * filtros por status, pagamento Pix pendente (SCRUM-32) e avaliação pós-conclusão (SCRUM-26).
  */
 export default function MeusAgendamentos({ onIrParaVitrine }) {
-  const [agendamentos, setAgendamentos] = useState(HISTORICO_AGENDAMENTOS_PADRAO);
+  const [agendamentos, setAgendamentos] = useState([]);
   const [carregando, setCarregando] = useState(false);
   const [filtroStatus, setFiltroStatus] = useState('Todos');
 
@@ -143,25 +97,18 @@ export default function MeusAgendamentos({ onIrParaVitrine }) {
       : [];
 
     if (!agendamentoService?.listarMeusAgendamentos) {
-      if (locais.length > 0) {
-        setAgendamentos([...locais, ...HISTORICO_AGENDAMENTOS_PADRAO]);
-      }
+      setAgendamentos(locais);
       return;
     }
 
     setCarregando(true);
     try {
       const listaApi = await agendamentoService.listarMeusAgendamentos();
-      if (Array.isArray(listaApi) && listaApi.length > 0) {
-        setAgendamentos([...locais, ...listaApi]);
-      } else if (locais.length > 0) {
-        setAgendamentos([...locais, ...HISTORICO_AGENDAMENTOS_PADRAO]);
-      }
+      const listaValida = Array.isArray(listaApi) ? listaApi : [];
+      setAgendamentos([...locais, ...listaValida]);
     } catch {
-      // Mantém agendamentos criados na sessão + histórico padrão caso a API esteja acordando ou bloqueada por CORS
-      if (locais.length > 0) {
-        setAgendamentos([...locais, ...HISTORICO_AGENDAMENTOS_PADRAO]);
-      }
+      // Se a API falhar (ex.: offline ou CORS local), exibe apenas os agendamentos criados nesta sessão (sem dados fictícios)
+      setAgendamentos(locais);
     } finally {
       setCarregando(false);
     }
@@ -393,7 +340,7 @@ export default function MeusAgendamentos({ onIrParaVitrine }) {
           />
         )}
 
-        {/* Estado Vazio quando o filtro não possui agendamentos */}
+        {/* Estado Vazio quando o cliente ainda não tem agendamentos ou o filtro está vazio */}
         {!carregando && agendamentosFiltrados.length === 0 && (
           <View style={styles.emptyBox}>
             <MaterialCommunityIcons
@@ -402,10 +349,14 @@ export default function MeusAgendamentos({ onIrParaVitrine }) {
               color={theme.colors.primary}
             />
             <Text style={styles.emptyTitle}>
-              Nenhum agendamento neste filtro
+              {agendamentos.length === 0
+                ? 'Você ainda não possui agendamentos'
+                : 'Nenhum agendamento neste filtro'}
             </Text>
             <Text style={styles.emptySubtitle}>
-              Não encontramos agendamentos com o status "{filtroStatus}".
+              {agendamentos.length === 0
+                ? 'Explore os estabelecimentos na aba Início para fazer sua primeira reserva.'
+                : `Não encontramos agendamentos com o status "${filtroStatus}".`}
             </Text>
 
             {onIrParaVitrine && (
@@ -465,7 +416,7 @@ export default function MeusAgendamentos({ onIrParaVitrine }) {
                     color={theme.colors.primary}
                   />
                   <Text numberOfLines={1} style={styles.storeName}>
-                    {item.estabelecimentoNome || 'Boutique de Unhas Sensual'}
+                    {item.estabelecimentoNome || 'Estabelecimento'}
                   </Text>
                 </View>
 

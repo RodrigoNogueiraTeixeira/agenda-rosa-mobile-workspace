@@ -1,9 +1,7 @@
 import React from 'react';
 import { Alert } from 'react-native';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
-import MeusAgendamentos, {
-  HISTORICO_AGENDAMENTOS_PADRAO,
-} from '../src/pages/meus-agendamentos/MeusAgendamentos';
+import MeusAgendamentos from '../src/pages/meus-agendamentos/MeusAgendamentos';
 import { agendamentoService } from '../src/services/agendamento-service';
 import { pagamentoService } from '../src/services/pagamento-service';
 
@@ -15,8 +13,48 @@ jest.mock('@expo/vector-icons', () => ({
 jest.mock('../src/services/agendamento-service', () => ({
   agendamentoService: {
     listarMeusAgendamentos: jest.fn(),
+    obterAgendamentosLocais: jest.fn(() => []),
   },
 }));
+
+const AGENDAMENTOS_MOCK = [
+  {
+    id: 1,
+    estabelecimentoId: 1,
+    estabelecimentoNome: 'Boutique de Unhas Sensual',
+    nomeServico: 'Microblading Fio a Fio',
+    nomeProfissional: 'Ana Paula',
+    data: '2026-04-12',
+    horarioInicio: '14:00',
+    duracaoMinutos: 120,
+    status: 'Concluído',
+    total: 450.0,
+  },
+  {
+    id: 2,
+    estabelecimentoId: 2,
+    estabelecimentoNome: 'Studio Bela Vista Estética',
+    nomeServico: 'Corte Moderno e Escova',
+    nomeProfissional: 'Carla Mendes',
+    data: '2026-04-18',
+    horarioInicio: '10:30',
+    duracaoMinutos: 60,
+    status: 'Confirmado',
+    total: 150.0,
+  },
+  {
+    id: 3,
+    estabelecimentoId: 3,
+    estabelecimentoNome: 'Espaço Glow Sobrancelhas & Unhas',
+    nomeServico: 'Design com Henna',
+    nomeProfissional: 'Beatriz Lima',
+    data: '2026-04-22',
+    horarioInicio: '16:00',
+    duracaoMinutos: 90,
+    status: 'Aguardando Pagamento',
+    total: 120.0,
+  },
+];
 
 jest.mock('../src/services/pagamento-service', () => ({
   pagamentoService: {
@@ -32,7 +70,7 @@ describe('Tela Meus Agendamentos — Histórico e Cancelamento/Reembolso (SCRUM-
     jest.clearAllMocks();
     jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     agendamentoService.listarMeusAgendamentos.mockResolvedValue(
-      HISTORICO_AGENDAMENTOS_PADRAO
+      AGENDAMENTOS_MOCK
     );
     pagamentoService.gerarPix.mockResolvedValue({
       pagamentoId: 10,
@@ -157,5 +195,20 @@ describe('Tela Meus Agendamentos — Histórico e Cancelamento/Reembolso (SCRUM-
       'Agendamento Cancelado',
       'Agendamento cancelado com sucesso.'
     );
+  });
+
+  it('exibe estado vazio limpo para uma conta nova sem agendamentos cadastrados', async () => {
+    agendamentoService.listarMeusAgendamentos.mockResolvedValueOnce([]);
+
+    await render(<MeusAgendamentos />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Você ainda não possui agendamentos')
+      ).toBeTruthy();
+    });
+
+    expect(screen.queryByText('Boutique de Unhas Sensual')).toBeNull();
+    expect(screen.queryByText('Studio Bela Vista Estética')).toBeNull();
   });
 });

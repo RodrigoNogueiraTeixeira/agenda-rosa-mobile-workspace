@@ -39,6 +39,13 @@ export const agendamentoService = {
   },
 
   /**
+   * Limpa o cache em memória de agendamentos ao encerrar ou trocar de sessão de usuário.
+   */
+  limparAgendamentosLocais() {
+    agendamentosCriadosNaSessao = [];
+  },
+
+  /**
    * Valida atomicamente no back-end um lote de agendamentos sequenciais antes de enfileirar o 1º serviço.
    * Impede reservas parciais caso algum serviço da sequência conflite com agenda, bloqueio ou fechamento.
    */

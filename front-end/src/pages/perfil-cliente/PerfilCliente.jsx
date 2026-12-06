@@ -20,18 +20,6 @@ import {
   validarTelefone,
 } from '../../utils/validators';
 
-// Avaliações padrão exibidas como fallback caso a API esteja indisponível ou sem histórico
-const AVALIACOES_PADRAO = [
-  {
-    id: 1,
-    estabelecimentoId: 1,
-    nota: 5,
-    comentario:
-      'Atendimento maravilhoso na Boutique de Unhas Sensual! Ambiente acolhedor e serviço impecável.',
-    criadoEm: '2026-11-20',
-  },
-];
-
 // Extrai as iniciais do nome da cliente para exibir no avatar (ex.: "Maria Silva" -> "MS")
 function obterIniciais(nomeCompleto) {
   const limpo = String(nomeCompleto || 'Cliente').trim();
@@ -65,15 +53,15 @@ export default function PerfilCliente({
   onLogout,
 }) {
   const [perfil, setPerfil] = useState({
-    id: currentUser?.id || 1,
+    id: currentUser?.id || null,
     nome: currentUser?.nome || 'Cliente Agenda Rosa',
-    email: currentUser?.email || 'cliente@agendarosa.com',
-    telefone: currentUser?.telefone || '62999998888',
-    cidade: currentUser?.cidade || 'Goiânia',
-    bairro: currentUser?.bairro || 'Setor Bueno',
+    email: currentUser?.email || '',
+    telefone: currentUser?.telefone || '',
+    cidade: currentUser?.cidade || '',
+    bairro: currentUser?.bairro || '',
   });
-  const [minhasAvaliacoes, setMinhasAvaliacoes] = useState(AVALIACOES_PADRAO);
-  const [totalAgendamentos, setTotalAgendamentos] = useState(3);
+  const [minhasAvaliacoes, setMinhasAvaliacoes] = useState([]);
+  const [totalAgendamentos, setTotalAgendamentos] = useState(0);
   const [carregando, setCarregando] = useState(false);
 
   // Estados de Edição dos Dados Cadastrais
@@ -91,6 +79,10 @@ export default function PerfilCliente({
   async function carregarDadosDoPerfil() {
     setCarregando(true);
     try {
+      const locais = agendamentoService?.obterAgendamentosLocais
+        ? agendamentoService.obterAgendamentosLocais()
+        : [];
+
       const [dadosPerfilApi, avaliacoesApi, agendamentosApi] =
         await Promise.all([
           authService.getPerfilMe().catch(() => null),
@@ -112,34 +104,32 @@ export default function PerfilCliente({
         }));
       }
 
-      if (Array.isArray(avaliacoesApi) && avaliacoesApi.length > 0) {
-        setMinhasAvaliacoes(avaliacoesApi);
-      }
+      setMinhasAvaliacoes(Array.isArray(avaliacoesApi) ? avaliacoesApi : []);
 
-      if (Array.isArray(agendamentosApi) && agendamentosApi.length > 0) {
-        setTotalAgendamentos(agendamentosApi.length);
-      }
+      const qtdApi = Array.isArray(agendamentosApi) ? agendamentosApi.length : 0;
+      setTotalAgendamentos(qtdApi + locais.length);
     } finally {
       setCarregando(false);
     }
   }
 
   const nomeExibido = perfil?.nome || currentUser?.nome || 'Cliente Agenda Rosa';
-  const emailExibido =
-    perfil?.email || currentUser?.email || 'cliente@agendarosa.com';
+  const emailExibido = perfil?.email || currentUser?.email || '';
   const telefoneExibido = perfil?.telefone
     ? formatarTelefone(String(perfil.telefone))
-    : '(62) 99999-8888';
+    : 'Não informado';
   const localizacaoExibida =
     [perfil?.bairro, perfil?.cidade].filter(Boolean).join(' • ') ||
-    'Setor Bueno • Goiânia';
+    'Não informada';
 
   // Abre o formulário de edição preenchendo os campos com os dados atuais
   function handleIniciarEdicao() {
     setNomeInput(nomeExibido);
-    setTelefoneInput(telefoneExibido);
-    setCidadeInput(perfil?.cidade || 'Goiânia');
-    setBairroInput(perfil?.bairro || 'Setor Bueno');
+    setTelefoneInput(
+      perfil?.telefone ? formatarTelefone(String(perfil.telefone)) : ''
+    );
+    setCidadeInput(perfil?.cidade || '');
+    setBairroInput(perfil?.bairro || '');
     setModoEdicao(true);
   }
 
@@ -197,13 +187,13 @@ export default function PerfilCliente({
 
   const mediaNotasEnviadas =
     minhasAvaliacoes.length > 0
-      ? (
+      ? `${(
           minhasAvaliacoes.reduce(
             (acc, item) => acc + (Number(item.nota) || 5),
             0
           ) / minhasAvaliacoes.length
-        ).toFixed(1)
-      : '5.0';
+        ).toFixed(1)} ★`
+      : '—';
 
   return (
     <ScrollView
@@ -241,7 +231,7 @@ export default function PerfilCliente({
             <Text style={styles.statLabel}>Avaliações</Text>
           </View>
           <View style={styles.statBox}>
-            <Text style={styles.statValue}>{mediaNotasEnviadas} ★</Text>
+            <Text style={styles.statValue}>{mediaNotasEnviadas}</Text>
             <Text style={styles.statLabel}>Média dada</Text>
           </View>
         </View>
