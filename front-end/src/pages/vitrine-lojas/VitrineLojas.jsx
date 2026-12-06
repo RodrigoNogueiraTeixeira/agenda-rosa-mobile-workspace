@@ -283,6 +283,7 @@ export default function VitrineLojas({
 
   function handleSelecionarCategoria(categoria) {
     setTipoSelecionado(categoria);
+    handleBuscar(categoria);
   }
 
   function handleLimparFiltros() {
@@ -526,27 +527,6 @@ export default function VitrineLojas({
               </View>
             </View>
 
-            {/* Campo Tipo de Serviço (sincronizado com as pílulas abaixo) */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>Tipo de serviço</Text>
-              <View style={styles.selectorRow}>
-                <View style={styles.selectorLeft}>
-                  <Feather
-                    name="grid"
-                    size={15}
-                    color="#6B7280"
-                    style={styles.inputIcon}
-                  />
-                  <Text style={styles.selectorText}>
-                    {tipoSelecionado === 'Todos'
-                      ? 'Todos os Serviços'
-                      : tipoSelecionado}
-                  </Text>
-                </View>
-                <Feather name="chevron-down" size={16} color="#6B7280" />
-              </View>
-            </View>
-
             {/* Campo Nome do Local */}
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>Nome do local</Text>
@@ -570,40 +550,43 @@ export default function VitrineLojas({
               </View>
             </View>
 
-            {/* Pílulas Horizontais de Categorias */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipsContainer}
-            >
-              {categorias.map((categoria) => {
-                const ativo = tipoSelecionado === categoria;
-                return (
-                  <TouchableOpacity
-                    key={categoria}
-                    style={[styles.chip, ativo && styles.chipSelected]}
-                    onPress={() => handleSelecionarCategoria(categoria)}
-                    activeOpacity={0.7}
-                  >
-                    {ativo && (
-                      <Feather
-                        name="check"
-                        size={12}
-                        color={theme.colors.primary}
-                      />
-                    )}
-                    <Text
-                      style={[
-                        styles.chipText,
-                        ativo && styles.chipTextSelected,
-                      ]}
+            {/* Tipo de Serviço (Pílulas Horizontais com filtragem imediata) */}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Tipo de serviço</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipsContainer}
+              >
+                {categorias.map((categoria) => {
+                  const ativo = tipoSelecionado === categoria;
+                  return (
+                    <TouchableOpacity
+                      key={categoria}
+                      style={[styles.chip, ativo && styles.chipSelected]}
+                      onPress={() => handleSelecionarCategoria(categoria)}
+                      activeOpacity={0.7}
                     >
-                      {categoria}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                      {ativo && (
+                        <Feather
+                          name="check"
+                          size={12}
+                          color={theme.colors.primary}
+                        />
+                      )}
+                      <Text
+                        style={[
+                          styles.chipText,
+                          ativo && styles.chipTextSelected,
+                        ]}
+                      >
+                        {categoria}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
 
             {/* Botão Buscar Estabelecimentos */}
             <TouchableOpacity

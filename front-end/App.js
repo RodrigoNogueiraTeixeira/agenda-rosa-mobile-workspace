@@ -7,6 +7,7 @@ import Cadastro from './src/pages/cadastro';
 import VitrineLojas from './src/pages/vitrine-lojas';
 import Agendamento from './src/pages/agendamento';
 import { authService } from './src/services/auth-service';
+import { agendamentoService } from './src/services/agendamento-service';
 
 // COMPONENTE RAIZ DA APLICAÇÃO: Controla qual tela é exibida no momento e a sessão do usuário
 export default function App() {
@@ -37,6 +38,7 @@ export default function App() {
   // FUNÇÃO: Encerra a sessão do usuário, limpa o token JWT e permanece na Home deslogado
   async function handleLogout() {
     await authService.logout();
+    agendamentoService.limparAgendamentosLocais();
     setCurrentUser(null);
     setLojaSelecionada(null);
     setCurrentScreen('home');
@@ -44,6 +46,7 @@ export default function App() {
 
   // FUNÇÃO: Executada após login ou cadastro com sucesso para salvar o usuário e direcioná-lo para a tela 'home'
   function handleLoginSuccess(user) {
+    agendamentoService.limparAgendamentosLocais();
     setCurrentUser(user);
     setCurrentScreen('home');
   }

@@ -39,6 +39,13 @@ export const agendamentoService = {
   },
 
   /**
+   * Limpa o cache em memória de agendamentos ao encerrar ou trocar de sessão de usuário.
+   */
+  limparAgendamentosLocais() {
+    agendamentosCriadosNaSessao = [];
+  },
+
+  /**
    * Envia um agendamento para processamento na API.
    * Espera: { servicoId, profissionalId, data (YYYY-MM-DD), horarioInicio (HH:mm), observacoes }
    */

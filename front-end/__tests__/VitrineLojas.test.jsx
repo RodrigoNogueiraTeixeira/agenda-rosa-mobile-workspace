@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import VitrineLojas from '../src/pages/vitrine-lojas';
 import { estabelecimentoService } from '../src/services/estabelecimento-service';
+import { agendamentoService } from '../src/services/agendamento-service';
 
 jest.mock('@expo/vector-icons', () => ({
   Feather: 'Feather',
@@ -13,6 +14,13 @@ jest.mock('../src/services/estabelecimento-service', () => ({
   estabelecimentoService: {
     buscarEstabelecimentos: jest.fn(),
     listarTipos: jest.fn(),
+  },
+}));
+
+jest.mock('../src/services/agendamento-service', () => ({
+  agendamentoService: {
+    listarMeusAgendamentos: jest.fn(),
+    obterAgendamentosLocais: jest.fn(() => []),
   },
 }));
 
@@ -81,6 +89,29 @@ describe('Tela VitrineLojas (Home)', () => {
     });
   });
 
+  it('atualiza a busca imediatamente ao tocar em uma pílula de categoria sem exibir campo dropdown redundante', async () => {
+    estabelecimentoService.buscarEstabelecimentos.mockResolvedValue(LOJAS_MOCK);
+
+    await render(<VitrineLojas currentUser={null} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Boutique de Unhas Sensacao')).toBeTruthy();
+    });
+
+    expect(screen.queryByText('Todos os Serviços')).toBeNull();
+
+    await fireEvent.press(screen.getByText('Estética'));
+
+    await waitFor(() => {
+      expect(estabelecimentoService.buscarEstabelecimentos).toHaveBeenLastCalledWith({
+        cidade: '',
+        bairro: '',
+        nome: '',
+        tipoServico: 'Estética',
+      });
+    });
+  });
+
   it('pede login ou cadastro se o usuário tentar clicar em Agendar sem estar logado', async () => {
     estabelecimentoService.buscarEstabelecimentos.mockResolvedValueOnce(LOJAS_MOCK);
     const onNavigateToLogin = jest.fn();
@@ -130,6 +161,32 @@ describe('Tela VitrineLojas (Home)', () => {
 
   it('exibe os agendamentos na aba Agendamentos e abre o pop-up de avaliação ao concluir ou avaliar um atendimento (SCRUM-26)', async () => {
     estabelecimentoService.buscarEstabelecimentos.mockResolvedValueOnce(LOJAS_MOCK);
+    agendamentoService.listarMeusAgendamentos.mockResolvedValueOnce([
+      {
+        id: 1,
+        estabelecimentoId: 1,
+        estabelecimentoNome: 'Boutique de Unhas Sensual',
+        nomeServico: 'Microblading Fio a Fio',
+        nomeProfissional: 'Ana Paula',
+        data: '2026-04-12',
+        horarioInicio: '14:00',
+        duracaoMinutos: 120,
+        status: 'Concluído',
+        total: 450.0,
+      },
+      {
+        id: 2,
+        estabelecimentoId: 2,
+        estabelecimentoNome: 'Studio Bela Vista Estética',
+        nomeServico: 'Corte Moderno e Escova',
+        nomeProfissional: 'Carla Mendes',
+        data: '2026-04-18',
+        horarioInicio: '10:30',
+        duracaoMinutos: 60,
+        status: 'Confirmado',
+        total: 150.0,
+      },
+    ]);
 
     await render(
       <VitrineLojas
@@ -142,10 +199,10 @@ describe('Tela VitrineLojas (Home)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Meus Agendamentos')).toBeTruthy();
+      expect(screen.getByText('Avaliar atendimento')).toBeTruthy();
     });
 
     // Verifica que o card concluído tem o botão "Avaliar atendimento" e o confirmado tem "Concluir atendimento"
-    expect(screen.getByText('Avaliar atendimento')).toBeTruthy();
     expect(screen.getByText('Concluir atendimento')).toBeTruthy();
 
     // Clica em "Concluir atendimento" no segundo card -> deve abrir automaticamente o Pop-up de Avaliação
