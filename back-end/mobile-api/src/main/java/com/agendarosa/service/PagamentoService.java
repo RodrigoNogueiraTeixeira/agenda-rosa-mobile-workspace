@@ -76,11 +76,16 @@ public class PagamentoService {
             throw new IllegalArgumentException("Não é possível gerar pagamento para um agendamento cancelado.");
         }
 
-        // 3. Verifica se já existe um pagamento pendente com Pix gerado
+        // 3. Verifica se já existe um pagamento pendente válido com Pix gerado (ignora cobranças rejeitadas pelo antifraude)
         Optional<Pagamento> pagamentoExistenteOpt = pagamentoRepository.findByAgendamentoId(agendamentoId);
         if (pagamentoExistenteOpt.isPresent()) {
             Pagamento existente = pagamentoExistenteOpt.get();
-            if ("pendente".equalsIgnoreCase(existente.getStatus()) && existente.getQrCode() != null) {
+            boolean detalheRejeitado = existente.getStatusDetalhe() != null
+                    && existente.getStatusDetalhe().toLowerCase().startsWith("rejected");
+            if ("pendente".equalsIgnoreCase(existente.getStatus())
+                    && !detalheRejeitado
+                    && existente.getQrCode() != null
+                    && !existente.getQrCode().isBlank()) {
                 log.info("♻️ Reutilizando cobrança Pix pendente existente para o agendamento ID: {}", agendamentoId);
                 return mapearParaPixDTO(existente);
             }
@@ -102,6 +107,23 @@ public class PagamentoService {
                 cliente.getNome(),
                 externalReference
         );
+
+        // 4.1 Valida se o Mercado Pago rejeitou a criação do Pix (ex: antifraude rejected_high_risk)
+        boolean statusRejeitado = "rejected".equalsIgnoreCase(resultado.status())
+                || "cancelled".equalsIgnoreCase(resultado.status())
+                || (resultado.statusDetalhe() != null && resultado.statusDetalhe().toLowerCase().startsWith("rejected"));
+        if (statusRejeitado) {
+            log.error("❌ [Mercado Pago] Cobrança Pix rejeitada na criação. Agendamento ID: {}, MP ID: {}, Status: {}, Detalhe: {}",
+                    agendamentoId, resultado.mpPaymentId(), resultado.status(), resultado.statusDetalhe());
+            String motivo = "rejected_high_risk".equalsIgnoreCase(resultado.statusDetalhe())
+                    ? "O Mercado Pago bloqueou esta cobrança Pix pelo antifraude (rejected_high_risk). Verifique se o e-mail do cliente não é o mesmo da conta recebedora do Mercado Pago."
+                    : "O Mercado Pago rejeitou a geração do Pix (" + resultado.statusDetalhe() + "). Tente novamente.";
+            throw new IllegalStateException(motivo);
+        }
+
+        if (resultado.qrCode() == null || resultado.qrCode().isBlank()) {
+            throw new IllegalStateException("O Mercado Pago não retornou um código Pix válido para este agendamento.");
+        }
 
         // 5. Persiste ou atualiza o registro na tabela 'pagamentos'
         String agora = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);

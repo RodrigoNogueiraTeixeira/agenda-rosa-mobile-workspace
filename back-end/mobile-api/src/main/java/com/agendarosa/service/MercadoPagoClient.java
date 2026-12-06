@@ -108,8 +108,13 @@ public class MercadoPagoClient {
             body.put("payment_method_id", "pix");
 
             Map<String, String> payer = new HashMap<>();
-            payer.put("email", emailCliente);
-            payer.put("first_name", (nomeCliente != null && !nomeCliente.isBlank()) ? nomeCliente : "Cliente");
+            payer.put("email", emailCliente != null ? emailCliente.trim().toLowerCase() : "");
+            String nomeLimpo = (nomeCliente != null && !nomeCliente.isBlank()) ? nomeCliente.trim() : "Cliente";
+            String[] partesNome = nomeLimpo.split("\\s+", 2);
+            payer.put("first_name", partesNome[0]);
+            if (partesNome.length > 1 && !partesNome[1].isBlank()) {
+                payer.put("last_name", partesNome[1]);
+            }
             body.put("payer", payer);
 
             body.put("external_reference", externalReference);

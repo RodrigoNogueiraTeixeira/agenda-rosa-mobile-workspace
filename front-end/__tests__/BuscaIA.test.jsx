@@ -6,6 +6,10 @@ import {
   iaService,
   isPerguntaDentroDoEscopoNegocio,
   extrairPrimeiroNome,
+  prepararHistoricoRecente,
+  isConfirmacaoAgendamento,
+  isCancelamentoProposta,
+  LIMITE_MENSAGENS_MEMORIA,
   MENSAGEM_FORA_DO_ESCOPO_NEGOCIO,
 } from '../src/services/ia-service';
 
@@ -20,6 +24,8 @@ jest.mock('../src/services/ia-service', () => {
     ...original,
     iaService: {
       consultarAssistente: jest.fn(),
+      confirmarAgendamentoAssistido: jest.fn(),
+      enviarMeusAgendamentosWhatsapp: jest.fn(),
     },
   };
 });
@@ -152,6 +158,161 @@ describe('Tela BuscaIA & Balãozinho Flutuante da Rosa (SCRUM-29)', () => {
         )
       ).toBeTruthy();
       expect(screen.getByText('Studio Bella Make')).toBeTruthy();
+    });
+  });
+
+  it('limita o histórico recente aos últimos 3 turnos (6 mensagens) e aceita continuações no contexto', () => {
+    const historicoLongo = [
+      { remetente: 'cliente', texto: 'Msg 1' },
+      { remetente: 'rosa', texto: 'Resp 1' },
+      { remetente: 'cliente', texto: 'Msg 2' },
+      { remetente: 'rosa', texto: 'Resp 2' },
+      { remetente: 'cliente', texto: 'Msg 3' },
+      { remetente: 'rosa', texto: 'Resp 3' },
+      { remetente: 'cliente', texto: 'Msg 4' },
+      { remetente: 'rosa', texto: 'Resp 4' },
+    ];
+
+    const recente = prepararHistoricoRecente(historicoLongo);
+    expect(recente).toHaveLength(LIMITE_MENSAGENS_MEMORIA);
+    expect(recente[0].texto).toBe('Msg 2');
+    expect(recente[5].texto).toBe('Resp 4');
+
+    const contextoValido = [
+      { remetente: 'cliente', texto: 'Quero fazer maquiagem' },
+      { remetente: 'rosa', texto: 'Encontrei o Studio Bella!' },
+    ];
+    expect(isPerguntaDentroDoEscopoNegocio('E tem algum mais em conta?', contextoValido)).toBe(true);
+    expect(isPerguntaDentroDoEscopoNegocio('Qual o valor de pi?', contextoValido)).toBe(false);
+  });
+
+  it('envia o histórico recente das mensagens anteriores no chat flutuante da Rosa', async () => {
+    iaService.consultarAssistente
+      .mockResolvedValueOnce({
+        respostaAssistente: 'Olá, Mariana! Encontrei o Studio Bella para maquiagem.',
+        dicaPreAtendimento: 'Compareça com a pele limpa.',
+        estabelecimentosRecomendados: [],
+      })
+      .mockResolvedValueOnce({
+        respostaAssistente: 'Mariana, continuando nosso atendimento! Tenho opções até R$ 150.',
+        dicaPreAtendimento: 'Compareça com a pele limpa.',
+        estabelecimentosRecomendados: [],
+      });
+
+    render(<AssistenteRosaFAB currentUser={{ nome: 'Mariana Silva' }} />);
+    fireEvent.press(screen.getByLabelText('Conversar com a Assistente Virtual Rosa'));
+
+    const input = screen.getByPlaceholderText('Pergunte sobre procedimentos de beleza...');
+
+    fireEvent.changeText(input, 'Quero fazer maquiagem');
+    fireEvent(input, 'submitEditing');
+
+    await waitFor(() => {
+      expect(screen.getByText('Olá, Mariana! Encontrei o Studio Bella para maquiagem.')).toBeTruthy();
+    });
+
+    fireEvent.changeText(input, 'E tem algum mais em conta?');
+    fireEvent(input, 'submitEditing');
+
+    await waitFor(() => {
+      expect(iaService.consultarAssistente).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          pergunta: 'E tem algum mais em conta?',
+          historico: [
+            { remetente: 'cliente', texto: 'Quero fazer maquiagem' },
+            { remetente: 'rosa', texto: 'Olá, Mariana! Encontrei o Studio Bella para maquiagem.' },
+          ],
+        })
+      );
+    });
+  });
+
+  it('reconhece confirmação por texto e efetiva a proposta de agendamento pendente no chat da Rosa', async () => {
+    expect(isConfirmacaoAgendamento('Sim')).toBe(true);
+    expect(isConfirmacaoAgendamento('Pode confirmar!')).toBe(true);
+    expect(isCancelamentoProposta('Não, cancela')).toBe(true);
+
+    const proposta = {
+      estabelecimentoId: 7,
+      estabelecimentoNome: 'Salão da Bia',
+      servicoId: 25,
+      servicoNome: 'Manicure Completa',
+      precoServico: 45.0,
+      duracaoMinutos: 45,
+      profissionalId: 3,
+      profissionalNome: 'Ana Paula',
+      data: '2026-12-01',
+      horarioInicio: '16:00',
+      statusProposta: 'AGUARDANDO_CONFIRMACAO',
+    };
+
+    iaService.consultarAssistente.mockResolvedValueOnce({
+      respostaAssistente:
+        'Mariana, encontrei horário disponível no Salão da Bia às 16:00. Posso confirmar?',
+      dicaPreAtendimento: 'Leve calçado aberto se incluir pedicure.',
+      estabelecimentosRecomendados: [],
+      propostaAgendamento: proposta,
+    });
+
+    iaService.confirmarAgendamentoAssistido.mockResolvedValueOnce({
+      id: 100,
+      status: 'Aguardando Pagamento',
+      nomeProfissional: 'Ana Paula',
+    });
+
+    render(<AssistenteRosaFAB currentUser={{ nome: 'Mariana Silva' }} />);
+    fireEvent.press(screen.getByLabelText('Conversar com a Assistente Virtual Rosa'));
+
+    const input = screen.getByPlaceholderText('Pergunte sobre procedimentos de beleza...');
+
+    fireEvent.changeText(input, 'Quero marcar unha às 16 horas no Salão da Bia');
+    fireEvent(input, 'submitEditing');
+
+    await waitFor(() => {
+      expect(screen.getByText('Confirmar Agendamento')).toBeTruthy();
+    });
+
+    fireEvent.changeText(input, 'Sim, pode confirmar');
+    fireEvent(input, 'submitEditing');
+
+    await waitFor(() => {
+      expect(iaService.confirmarAgendamentoAssistido).toHaveBeenCalledWith(proposta);
+      expect(screen.getByText(/Agendamento confirmado com sucesso!/i)).toBeTruthy();
+    });
+  });
+
+  it('lista meus agendamentos e envia blocos separados para o WhatsApp ao confirmar no chat', async () => {
+    iaService.consultarAssistente.mockResolvedValueOnce({
+      respostaAssistente:
+        'Olá, Mariana! Encontrei 2 agendamentos ativos. Deseja que eu envie para o seu WhatsApp?',
+      dicaPreAtendimento: 'Enviaremos 1 bloco por agendamento com link do mapa.',
+      estabelecimentosRecomendados: [],
+      ofereceEnvioWhatsappAgendamentos: true,
+    });
+
+    iaService.enviarMeusAgendamentosWhatsapp.mockResolvedValueOnce([
+      { agendamentoId: 101 },
+      { agendamentoId: 102 },
+    ]);
+
+    render(<AssistenteRosaFAB currentUser={{ nome: 'Mariana Silva', email: 'mariana@email.com' }} />);
+    fireEvent.press(screen.getByLabelText('Conversar com a Assistente Virtual Rosa'));
+
+    const input = screen.getByPlaceholderText('Pergunte sobre procedimentos de beleza...');
+    fireEvent.changeText(input, 'Quero saber meus agendamentos');
+    fireEvent(input, 'submitEditing');
+
+    await waitFor(() => {
+      expect(screen.getByText('Enviar para o WhatsApp')).toBeTruthy();
+    });
+
+    fireEvent.changeText(input, 'Sim');
+    fireEvent(input, 'submitEditing');
+
+    await waitFor(() => {
+      expect(iaService.enviarMeusAgendamentosWhatsapp).toHaveBeenCalledWith('mariana@email.com');
+      expect(screen.getByText(/Enviei 2 bloco\(s\) separado\(s\)/i)).toBeTruthy();
     });
   });
 });

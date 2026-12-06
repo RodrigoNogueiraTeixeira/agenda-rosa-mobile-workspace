@@ -14,7 +14,12 @@ import {
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { theme } from '../../styles/theme';
 import { styles } from './styles';
-import { iaService } from '../../services/ia-service';
+import {
+  iaService,
+  prepararHistoricoRecente,
+  isConfirmacaoAgendamento,
+  isCancelamentoProposta,
+} from '../../services/ia-service';
 
 // Imagem ilustrativa da mulherzinha / assistente virtual Rosa
 const AVATAR_ROSA_URL = 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=256&q=80';
@@ -29,6 +34,10 @@ export default function AssistenteRosaFAB({
   const [mensagemInput, setMensagemInput] = useState('');
   const [carregando, setCarregando] = useState(false);
   const [imagemErro, setImagemErro] = useState(false);
+  const [propostaPendente, setPropostaPendente] = useState(null);
+  const [confirmandoProposta, setConfirmandoProposta] = useState(false);
+  const [aguardandoEnvioWhatsapp, setAguardandoEnvioWhatsapp] = useState(false);
+  const [enviandoWhatsapp, setEnviandoWhatsapp] = useState(false);
 
   const primeiroNomeCliente = currentUser?.nome
     ? currentUser.nome.trim().split(/\s+/)[0]
@@ -47,9 +56,115 @@ export default function AssistenteRosaFAB({
     },
   ]);
 
+  async function handleConfirmarProposta(proposta = propostaPendente) {
+    if (!proposta || confirmandoProposta) return;
+
+    setConfirmandoProposta(true);
+    try {
+      const agendamentoCriado = await iaService.confirmarAgendamentoAssistido(proposta);
+      setPropostaPendente(null);
+
+      const nomeProfissional = agendamentoCriado?.nomeProfissional || proposta.profissionalNome;
+      const statusTexto = agendamentoCriado?.status || 'Aguardando Pagamento';
+      setMensagens((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 2,
+          remetente: 'rosa',
+          texto:
+            `Agendamento confirmado com sucesso! 💖\n` +
+            `• Estabelecimento: ${proposta.estabelecimentoNome}\n` +
+            `• Serviço: ${proposta.servicoNome}\n` +
+            `• Profissional: ${nomeProfissional}\n` +
+            `• Data e horário: ${proposta.data} às ${proposta.horarioInicio}\n` +
+            `• Status: ${statusTexto}\n` +
+            `Você já pode acompanhar na aba "Agendamentos" e enviaremos lembretes no seu WhatsApp!`,
+        },
+      ]);
+    } catch (error) {
+      setMensagens((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 2,
+          remetente: 'rosa',
+          texto:
+            error?.message ||
+            'Não consegui finalizar o agendamento agora. Verifique se você está logada e tente novamente.',
+        },
+      ]);
+    } finally {
+      setConfirmandoProposta(false);
+    }
+  }
+
+  function handleCancelarProposta() {
+    setPropostaPendente(null);
+    setMensagens((prev) => [
+      ...prev,
+      {
+        id: Date.now() + 2,
+        remetente: 'rosa',
+        texto: 'Tudo bem! Não marquei esse horário. Se quiser outro dia, horário ou salão, é só me falar! 🌸',
+      },
+    ]);
+  }
+
+  async function handleEnviarAgendamentosWhatsapp() {
+    if (enviandoWhatsapp) return;
+
+    setEnviandoWhatsapp(true);
+    try {
+      const enviados = await iaService.enviarMeusAgendamentosWhatsapp(currentUser?.email || '');
+      const total = Array.isArray(enviados) ? enviados.length : 0;
+      setAguardandoEnvioWhatsapp(false);
+
+      setMensagens((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 3,
+          remetente: 'rosa',
+          texto:
+            total > 0
+              ? `Pronto! Enviei ${total} bloco(s) separado(s) com seus agendamentos e o link do mapa para o seu WhatsApp! 📱💖`
+              : 'Não encontrei agendamentos ativos para enviar no momento.',
+        },
+      ]);
+    } catch (error) {
+      setMensagens((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 3,
+          remetente: 'rosa',
+          texto:
+            error?.message ||
+            'Não consegui enviar seus agendamentos para o WhatsApp agora. Tente novamente em instantes.',
+        },
+      ]);
+    } finally {
+      setEnviandoWhatsapp(false);
+    }
+  }
+
+  function handleRecusarEnvioWhatsapp() {
+    setAguardandoEnvioWhatsapp(false);
+    setMensagens((prev) => [
+      ...prev,
+      {
+        id: Date.now() + 3,
+        remetente: 'rosa',
+        texto: 'Sem problemas! Quando quiser receber seus agendamentos no WhatsApp, é só me pedir. 🌸',
+      },
+    ]);
+  }
+
   async function handleEnviarMensagem() {
     const textoLimpo = mensagemInput.trim();
-    if (!textoLimpo || carregando) return;
+    if (!textoLimpo || carregando || confirmandoProposta || enviandoWhatsapp) return;
+
+    // Captura os últimos turnos reais da conversa (descartando a saudação estática inicial)
+    const historicoRecente = prepararHistoricoRecente(
+      mensagens.filter((msg) => msg.id !== 1)
+    );
 
     const novaMsgCliente = {
       id: Date.now(),
@@ -59,13 +174,42 @@ export default function AssistenteRosaFAB({
 
     setMensagens((prev) => [...prev, novaMsgCliente]);
     setMensagemInput('');
+
+    // Se há uma proposta de agendamento pendente e a cliente confirmou ou recusou por texto
+    if (propostaPendente && isConfirmacaoAgendamento(textoLimpo)) {
+      await handleConfirmarProposta(propostaPendente);
+      return;
+    }
+
+    if (propostaPendente && isCancelamentoProposta(textoLimpo)) {
+      handleCancelarProposta();
+      return;
+    }
+
+    // Se a Rosa ofereceu enviar os agendamentos no WhatsApp e a cliente respondeu por texto
+    if (aguardandoEnvioWhatsapp && isConfirmacaoAgendamento(textoLimpo)) {
+      await handleEnviarAgendamentosWhatsapp();
+      return;
+    }
+
+    if (aguardandoEnvioWhatsapp && isCancelamentoProposta(textoLimpo)) {
+      handleRecusarEnvioWhatsapp();
+      return;
+    }
+
     setCarregando(true);
 
     try {
       const resposta = await iaService.consultarAssistente({
         pergunta: textoLimpo,
         nomeCliente: currentUser?.nome || null,
+        historico: historicoRecente,
       });
+
+      const proposta = resposta.propostaAgendamento || null;
+      const ofereceWhatsapp = Boolean(resposta.ofereceEnvioWhatsappAgendamentos);
+      setPropostaPendente(proposta);
+      setAguardandoEnvioWhatsapp(ofereceWhatsapp);
 
       const novaMsgRosa = {
         id: Date.now() + 1,
@@ -73,6 +217,8 @@ export default function AssistenteRosaFAB({
         texto: resposta.respostaAssistente,
         dica: resposta.dicaPreAtendimento,
         lojas: resposta.estabelecimentosRecomendados || [],
+        proposta,
+        ofereceWhatsapp,
       };
 
       setMensagens((prev) => [...prev, novaMsgRosa]);
@@ -253,6 +399,131 @@ export default function AssistenteRosaFAB({
                       >
                         {msg.dica}
                       </Text>
+                    </View>
+                  )}
+
+                  {/* Card de Confirmação de Agendamento Assistido */}
+                  {msg.proposta &&
+                    propostaPendente &&
+                    propostaPendente.servicoId === msg.proposta.servicoId &&
+                    propostaPendente.horarioInicio === msg.proposta.horarioInicio && (
+                      <View
+                        style={{
+                          marginTop: 10,
+                          padding: 10,
+                          backgroundColor: '#FFF5F8',
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: theme.colors.primary,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: '700',
+                            color: theme.colors.primaryDark,
+                            marginBottom: 4,
+                          }}
+                        >
+                          📅 Confirmar Agendamento
+                        </Text>
+                        <Text style={{ fontSize: 12, color: theme.colors.text }}>
+                          {msg.proposta.estabelecimentoNome} • {msg.proposta.servicoNome}
+                        </Text>
+                        <Text style={{ fontSize: 12, color: theme.colors.textSecondary, marginTop: 2 }}>
+                          Profissional: {msg.proposta.profissionalNome} • {msg.proposta.data} às {msg.proposta.horarioInicio}
+                        </Text>
+                        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                          <TouchableOpacity
+                            style={{
+                              flex: 1,
+                              backgroundColor: theme.colors.primary,
+                              paddingVertical: 8,
+                              borderRadius: 8,
+                              alignItems: 'center',
+                            }}
+                            onPress={() => handleConfirmarProposta(msg.proposta)}
+                            disabled={confirmandoProposta}
+                          >
+                            <Text style={{ color: theme.colors.white, fontSize: 12, fontWeight: '700' }}>
+                              {confirmandoProposta ? 'Confirmando...' : 'Confirmar Agendamento'}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={{
+                              paddingVertical: 8,
+                              paddingHorizontal: 12,
+                              borderRadius: 8,
+                              borderWidth: 1,
+                              borderColor: theme.colors.border,
+                              alignItems: 'center',
+                            }}
+                            onPress={handleCancelarProposta}
+                            disabled={confirmandoProposta}
+                          >
+                            <Text style={{ color: theme.colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                              Cancelar
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    )}
+
+                  {/* Card de Envio dos Agendamentos para o WhatsApp */}
+                  {msg.ofereceWhatsapp && aguardandoEnvioWhatsapp && (
+                    <View
+                      style={{
+                        marginTop: 10,
+                        padding: 10,
+                        backgroundColor: '#ECFDF5',
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: '#10B981',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: '700',
+                          color: '#065F46',
+                          marginBottom: 6,
+                        }}
+                      >
+                        📲 Enviar blocos separados no WhatsApp?
+                      </Text>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <TouchableOpacity
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#10B981',
+                            paddingVertical: 8,
+                            borderRadius: 8,
+                            alignItems: 'center',
+                          }}
+                          onPress={handleEnviarAgendamentosWhatsapp}
+                          disabled={enviandoWhatsapp}
+                        >
+                          <Text style={{ color: theme.colors.white, fontSize: 12, fontWeight: '700' }}>
+                            {enviandoWhatsapp ? 'Enviando...' : 'Enviar para o WhatsApp'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={{
+                            paddingVertical: 8,
+                            paddingHorizontal: 12,
+                            borderRadius: 8,
+                            borderWidth: 1,
+                            borderColor: theme.colors.border,
+                            alignItems: 'center',
+                          }}
+                          onPress={handleRecusarEnvioWhatsapp}
+                          disabled={enviandoWhatsapp}
+                        >
+                          <Text style={{ color: theme.colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                            Agora não
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   )}
 

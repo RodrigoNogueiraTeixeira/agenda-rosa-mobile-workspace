@@ -1,9 +1,12 @@
 package com.agendarosa.controller;
 
+import com.agendarosa.dto.DisponibilidadeDiaResponseDTO;
 import com.agendarosa.dto.EstabelecimentoCardResponseDTO;
 import com.agendarosa.dto.ProfissionalResponseDTO;
 import com.agendarosa.dto.ServicoDestaqueDTO;
+import com.agendarosa.service.DisponibilidadeService;
 import com.agendarosa.service.EstabelecimentoService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,9 +21,19 @@ import java.util.List;
 public class EstabelecimentoController {
 
     private final EstabelecimentoService estabelecimentoService;
+    private final DisponibilidadeService disponibilidadeService;
 
     public EstabelecimentoController(EstabelecimentoService estabelecimentoService) {
+        this(estabelecimentoService, null);
+    }
+
+    @Autowired
+    public EstabelecimentoController(
+            EstabelecimentoService estabelecimentoService,
+            @Autowired(required = false) DisponibilidadeService disponibilidadeService
+    ) {
         this.estabelecimentoService = estabelecimentoService;
+        this.disponibilidadeService = disponibilidadeService;
     }
 
     /**
@@ -113,5 +126,26 @@ public class EstabelecimentoController {
     ) {
         List<ServicoDestaqueDTO> servicos = estabelecimentoService.listarServicosPorEstabelecimento(id);
         return ResponseEntity.ok(servicos);
+    }
+
+    /**
+     * Retorna a grade de horários disponíveis/ocupados/bloqueados para um estabelecimento em uma data.
+     * Exemplo: GET /api/v1/estabelecimentos/1/horarios-disponiveis?data=2026-12-06&profissionalId=13&servicoId=19
+     */
+    @GetMapping("/{id}/horarios-disponiveis")
+    public ResponseEntity<DisponibilidadeDiaResponseDTO> consultarHorariosDisponiveis(
+            @PathVariable Integer id,
+            @RequestParam String data,
+            @RequestParam(required = false) Integer profissionalId,
+            @RequestParam(required = false) Integer servicoId,
+            @RequestParam(required = false) Integer duracaoMinutos
+    ) {
+        if (disponibilidadeService == null) {
+            throw new IllegalStateException("Serviço de disponibilidade indisponível.");
+        }
+        DisponibilidadeDiaResponseDTO disponibilidade = disponibilidadeService.consultarDisponibilidade(
+                id, data, profissionalId, servicoId, duracaoMinutos
+        );
+        return ResponseEntity.ok(disponibilidade);
     }
 }

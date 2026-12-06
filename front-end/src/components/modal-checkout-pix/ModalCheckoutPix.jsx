@@ -11,14 +11,11 @@ import {
   Alert,
   Platform,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { MaterialCommunityIcons, Feather } from '@expo/vector-icons';
 import { theme } from '../../styles/theme';
 import { styles } from './styles';
 import { pagamentoService } from '../../services/pagamento-service';
-
-// Código Pix Copia-e-Cola padrão caso a API esteja em modo local/offline durante demonstração
-const PIX_COPIA_E_COLA_FALLBACK =
-  '00020126580014br.gov.bcb.pix0136agendarosa-mercadopago-pix-checkout5204000053039865802BR5911AGENDAPROSA6007GOIANIA62070503***6304A1B2';
 
 // Formata número para moeda brasileira (ex.: 450 -> "R$ 450,00")
 function formatarMoeda(valor) {
@@ -45,41 +42,53 @@ export default function ModalCheckoutPix({
 }) {
   const [carregandoPix, setCarregandoPix] = useState(false);
   const [dadosPix, setDadosPix] = useState(null);
+  const [erroPix, setErroPix] = useState(null);
   const [copiado, setCopiado] = useState(false);
   const [pagamentoConfirmado, setPagamentoConfirmado] = useState(false);
 
   // Sempre que o modal de Checkout abre, solicita o Pix ao Mercado Pago via API
   useEffect(() => {
     if (visible) {
+      setDadosPix(null);
       setCopiado(false);
       setPagamentoConfirmado(false);
+      setErroPix(null);
       solicitarCobrancaPix();
     }
   }, [visible, agendamentoId]);
 
   async function solicitarCobrancaPix() {
+    const idValido = Number(agendamentoId);
+    if (!idValido || Number.isNaN(idValido)) {
+      setDadosPix(null);
+      setErroPix(
+        'Agendamento ainda em processamento. Abra o pagamento pela aba Meus Agendamentos.'
+      );
+      return;
+    }
+
     setCarregandoPix(true);
+    setErroPix(null);
     try {
-      const idValido = Number(agendamentoId) || 1;
       const resposta = await pagamentoService.gerarPix(idValido);
+      if (!resposta?.qrCode || !String(resposta.qrCode).trim()) {
+        throw new Error(
+          'O Mercado Pago não retornou um código Pix válido para este agendamento.'
+        );
+      }
       setDadosPix(resposta);
-    } catch {
-      // Fallback seguro para garantir que o Checkout sempre exiba o QR Code na apresentação ao vivo
-      setDadosPix({
-        pagamentoId: 101,
-        agendamentoId: Number(agendamentoId) || 1,
-        valorTotal: Number(valorTotal) || 150.0,
-        status: 'pendente',
-        qrCode: PIX_COPIA_E_COLA_FALLBACK,
-        qrCodeBase64: null,
-        ticketUrl: 'https://www.mercadopago.com.br',
-      });
+    } catch (err) {
+      setDadosPix(null);
+      setErroPix(
+        err?.message ||
+          'Não foi possível gerar a cobrança Pix no Mercado Pago. Tente novamente.'
+      );
     } finally {
       setCarregandoPix(false);
     }
   }
 
-  const codigoPix = dadosPix?.qrCode || PIX_COPIA_E_COLA_FALLBACK;
+  const codigoPix = dadosPix?.qrCode || '';
   const valorExibido =
     dadosPix?.valorTotal !== undefined && dadosPix?.valorTotal !== null
       ? dadosPix.valorTotal
@@ -94,15 +103,20 @@ export default function ModalCheckoutPix({
         navigator.clipboard
       ) {
         await navigator.clipboard.writeText(codigoPix);
+      } else {
+        await Clipboard.setStringAsync(codigoPix);
       }
+      setCopiado(true);
+      Alert.alert(
+        'Código Pix Copiado!',
+        'O código Pix Copia e Cola do Mercado Pago foi copiado. Abra o aplicativo do seu banco para concluir o pagamento.'
+      );
     } catch {
-      // Ignora erro de permissão de clipboard no navegador
+      Alert.alert(
+        'Não foi possível copiar',
+        'Não conseguimos acessar a área de transferência. Use o QR Code ou abra o link do Mercado Pago.'
+      );
     }
-    setCopiado(true);
-    Alert.alert(
-      'Código Pix Copiado!',
-      'O código Pix Copia e Cola do Mercado Pago foi copiado. Abra o aplicativo do seu banco para concluir o pagamento.'
-    );
   }
 
   // Abre o link externo (ticketUrl) do Mercado Pago se disponível
@@ -235,6 +249,35 @@ export default function ModalCheckoutPix({
                     Gerando cobrança Pix no Mercado Pago...
                   </Text>
                 </View>
+              ) : erroPix ? (
+                <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                  <MaterialCommunityIcons
+                    name="alert-circle-outline"
+                    size={42}
+                    color="#DC2626"
+                  />
+                  <Text
+                    style={[
+                      styles.qrHintText,
+                      {
+                        marginTop: 10,
+                        color: '#991B1B',
+                        fontWeight: '600',
+                        textAlign: 'center',
+                      },
+                    ]}
+                  >
+                    {erroPix}
+                  </Text>
+                  <TouchableOpacity
+                    style={[styles.primaryButton, { marginTop: 14, paddingHorizontal: 20 }]}
+                    onPress={solicitarCobrancaPix}
+                    activeOpacity={0.85}
+                  >
+                    <Feather name="refresh-cw" size={15} color={theme.colors.white} />
+                    <Text style={styles.primaryButtonText}>Tentar novamente</Text>
+                  </TouchableOpacity>
+                </View>
               ) : (
                 <>
                   {temQrCodeBase64 ? (
@@ -292,7 +335,7 @@ export default function ModalCheckoutPix({
             </View>
 
             {/* Código Pix Copia e Cola */}
-            {!carregandoPix && (
+            {!carregandoPix && !erroPix && Boolean(codigoPix) && (
               <View style={styles.pixCodeSection}>
                 <Text style={styles.pixCodeLabel}>Pix Copia e Cola</Text>
                 <View style={styles.pixCodeBox}>
@@ -320,21 +363,23 @@ export default function ModalCheckoutPix({
             )}
 
             {/* Botões de Ação */}
-            <TouchableOpacity
-              style={[styles.primaryButton, carregandoPix && { opacity: 0.7 }]}
-              onPress={handleConfirmarPagamentoRealizado}
-              disabled={carregandoPix}
-              activeOpacity={0.85}
-            >
-              <MaterialCommunityIcons
-                name="check-decagram-outline"
-                size={18}
-                color={theme.colors.white}
-              />
-              <Text style={styles.primaryButtonText}>
-                Já paguei • Concluir Checkout
-              </Text>
-            </TouchableOpacity>
+            {!erroPix && Boolean(codigoPix) && (
+              <TouchableOpacity
+                style={[styles.primaryButton, carregandoPix && { opacity: 0.7 }]}
+                onPress={handleConfirmarPagamentoRealizado}
+                disabled={carregandoPix}
+                activeOpacity={0.85}
+              >
+                <MaterialCommunityIcons
+                  name="check-decagram-outline"
+                  size={18}
+                  color={theme.colors.white}
+                />
+                <Text style={styles.primaryButtonText}>
+                  Já paguei • Concluir Checkout
+                </Text>
+              </TouchableOpacity>
+            )}
 
             {dadosPix?.ticketUrl ? (
               <TouchableOpacity

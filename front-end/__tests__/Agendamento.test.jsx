@@ -14,6 +14,7 @@ jest.mock('../src/services/estabelecimento-service', () => ({
   estabelecimentoService: {
     listarServicosPorEstabelecimento: jest.fn(),
     listarProfissionaisPorEstabelecimento: jest.fn(),
+    consultarHorariosDisponiveis: jest.fn(),
   },
 }));
 
@@ -58,9 +59,22 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     estabelecimentoService.listarProfissionaisPorEstabelecimento.mockResolvedValue(
       PROFISSIONAIS_API
     );
+    estabelecimentoService.consultarHorariosDisponiveis.mockResolvedValue({
+      data: '2026-12-06',
+      aberto: true,
+      horarioAbertura: '09:00',
+      horarioFechamento: '19:00',
+      mensagem: '3 horários livres',
+      horarios: [
+        { horario: '09:00', disponivel: false, status: 'OCUPADO', motivo: 'Horário já reservado' },
+        { horario: '10:30', disponivel: false, status: 'BLOQUEADO', motivo: 'Reunião' },
+        { horario: '14:00', disponivel: true, status: 'DISPONIVEL', motivo: null },
+        { horario: '16:30', disponivel: true, status: 'DISPONIVEL', motivo: null },
+      ],
+    });
   });
 
-  it('exibe os serviços do estabelecimento desmarcados inicialmente e soma o valor total ao selecionar 1 ou mais serviços', async () => {
+  it('exibe os serviços do estabelecimento desmarcados inicialmente, permite selecionar múltiplos serviços e envia a duração total na busca de horários', async () => {
     await render(<Agendamento loja={LOJA_EXEMPLO} />);
 
     await waitFor(() => {
@@ -70,13 +84,24 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     // Inicia sem nenhum serviço selecionado (Total: R$ 0,00)
     expect(screen.getByText('Total: R$ 0,00')).toBeTruthy();
 
-    // Seleciona o primeiro serviço (R$ 450,00)
+    // Seleciona o primeiro serviço (R$ 450,00, 120 min)
     await fireEvent.press(screen.getByText('Microblading Fio a Fio'));
     expect(screen.getByText('Total: R$ 450,00')).toBeTruthy();
 
-    // Seleciona também o segundo serviço (R$ 150,00) -> Total deve ir para R$ 600,00
+    // Seleciona também o segundo serviço (R$ 150,00, 60 min) -> Total R$ 600,00 e duração total 180 min
     await fireEvent.press(screen.getByText('Corte Moderno e Escova'));
     expect(screen.getByText('Total: R$ 600,00')).toBeTruthy();
+
+    await waitFor(() => {
+      expect(
+        estabelecimentoService.consultarHorariosDisponiveis
+      ).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          duracaoMinutos: 180,
+        })
+      );
+    });
   });
 
   it('permite escolher serviço, profissional, horário e confirmar o agendamento enviando os dados escolhidos', async () => {
@@ -145,5 +170,30 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     expect(Linking.openURL).toHaveBeenCalledWith(
       expect.stringContaining(encodeURIComponent('Rua Normandia, 50'))
     );
+  });
+
+  it('marca horários ocupados e bloqueados como indisponíveis e exibe a contagem correta de livres', async () => {
+    await render(<Agendamento loja={LOJA_EXEMPLO} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Microblading Fio a Fio')).toBeTruthy();
+    });
+
+    // Avança para uma data futura no calendário para que 14:00 e 16:30 estejam no futuro independente do relógio
+    await fireEvent.press(screen.getByLabelText('Selecionar data do agendamento'));
+    await fireEvent.press(screen.getByLabelText('Próximo mês'));
+    await fireEvent.press(screen.getByText('15'));
+
+    await waitFor(() => {
+      expect(screen.getByText('2 horários livres')).toBeTruthy();
+    });
+
+    const slotOcupado = screen.getByLabelText('Horário 09:00 indisponível');
+    const slotBloqueado = screen.getByLabelText('Horário 10:30 indisponível');
+    const slotLivre = screen.getByLabelText('Selecionar horário 14:00');
+
+    expect(slotOcupado.props.accessibilityState?.disabled).toBe(true);
+    expect(slotBloqueado.props.accessibilityState?.disabled).toBe(true);
+    expect(slotLivre.props.accessibilityState?.disabled).toBe(false);
   });
 });

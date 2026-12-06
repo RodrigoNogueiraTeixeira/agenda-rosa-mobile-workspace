@@ -80,4 +80,32 @@ export const estabelecimentoService = {
     });
     return Array.isArray(dados) ? dados : [];
   },
+
+  /**
+   * Consulta a grade real de horários (disponíveis, ocupados, bloqueados ou loja fechada).
+   * Endpoint: GET /api/v1/estabelecimentos/{id}/horarios-disponiveis
+   */
+  async consultarHorariosDisponiveis(
+    estabelecimentoId,
+    { data, profissionalId, servicoId, duracaoMinutos } = {}
+  ) {
+    const idSeguro = Number(estabelecimentoId);
+    if (!idSeguro || !data) return null;
+
+    const params = [`data=${encodeURIComponent(String(data).trim())}`];
+    if (profissionalId) {
+      params.push(`profissionalId=${encodeURIComponent(String(profissionalId))}`);
+    }
+    if (servicoId) {
+      params.push(`servicoId=${encodeURIComponent(String(servicoId))}`);
+    }
+    if (duracaoMinutos && Number(duracaoMinutos) > 0) {
+      params.push(`duracaoMinutos=${encodeURIComponent(String(Number(duracaoMinutos)))}`);
+    }
+
+    return await request(
+      `/estabelecimentos/${idSeguro}/horarios-disponiveis?${params.join('&')}`,
+      { method: 'GET' }
+    );
+  },
 };

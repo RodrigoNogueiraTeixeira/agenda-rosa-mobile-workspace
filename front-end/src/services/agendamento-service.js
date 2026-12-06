@@ -3,6 +3,18 @@ import { request } from './api';
 // Cache em memória dos agendamentos criados na sessão atual (permite visualizar imediatamente em Meus Agendamentos)
 let agendamentosCriadosNaSessao = [];
 
+// Soma minutos a um horário no formato "HH:mm" (ex.: somarMinutosHorario("09:00", 90) -> "10:30")
+function somarMinutosHorario(horarioStr, minutosParaSomar) {
+  const [hh, mm] = String(horarioStr || '09:00')
+    .trim()
+    .split(':')
+    .map((n) => Number(n) || 0);
+  const totalMin = hh * 60 + mm + (Number(minutosParaSomar) || 0);
+  const novaHora = String(Math.floor(totalMin / 60) % 24).padStart(2, '0');
+  const novoMin = String(totalMin % 60).padStart(2, '0');
+  return `${novaHora}:${novoMin}`;
+}
+
 /**
  * Serviço para criação e listagem de agendamentos do cliente.
  * Rotas protegidas por token JWT em /api/v1/agendamentos.
@@ -69,25 +81,35 @@ export const agendamentoService = {
   },
 
   /**
-   * Cria múltiplos agendamentos quando a cliente seleciona 1 ou mais serviços.
+   * Cria múltiplos agendamentos sequenciais quando a cliente seleciona 1 ou mais serviços,
+   * encadeando o horário de início de cada serviço pela duração do anterior (sem auto-conflito).
    */
   async criarMultiplosAgendamentos({
     servicosIds,
+    servicosDetalhes = [],
     profissionalId,
     data,
     horarioInicio,
     observacoes = '',
   }) {
     const resultados = [];
+    let horarioAtual = String(horarioInicio || '09:00').trim();
+
     for (const servicoId of servicosIds) {
       const resposta = await this.criarAgendamento({
         servicoId,
         profissionalId,
         data,
-        horarioInicio,
+        horarioInicio: horarioAtual,
         observacoes,
       });
       resultados.push(resposta);
+
+      const detalhe = Array.isArray(servicosDetalhes)
+        ? servicosDetalhes.find((s) => Number(s?.id) === Number(servicoId))
+        : null;
+      const duracao = Number(detalhe?.duracaoMinutos) > 0 ? Number(detalhe.duracaoMinutos) : 60;
+      horarioAtual = somarMinutosHorario(horarioAtual, duracao);
     }
     return resultados;
   },

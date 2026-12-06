@@ -12,6 +12,7 @@ import com.agendarosa.repository.ClienteRepository;
 import com.agendarosa.repository.EstabelecimentoRepository;
 import com.agendarosa.repository.ProfissionalRepository;
 import com.agendarosa.repository.ServicoRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +34,7 @@ public class AgendamentoService {
     private final ServicoRepository servicoRepository;
     private final ProfissionalRepository profissionalRepository;
     private final EstabelecimentoRepository estabelecimentoRepository;
+    private final DisponibilidadeService disponibilidadeService;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
 
@@ -43,11 +45,95 @@ public class AgendamentoService {
             ProfissionalRepository profissionalRepository,
             EstabelecimentoRepository estabelecimentoRepository
     ) {
+        this(agendamentoRepository, clienteRepository, servicoRepository, profissionalRepository, estabelecimentoRepository, null);
+    }
+
+    @Autowired
+    public AgendamentoService(
+            AgendamentoRepository agendamentoRepository,
+            ClienteRepository clienteRepository,
+            ServicoRepository servicoRepository,
+            ProfissionalRepository profissionalRepository,
+            EstabelecimentoRepository estabelecimentoRepository,
+            @Autowired(required = false) DisponibilidadeService disponibilidadeService
+    ) {
         this.agendamentoRepository = agendamentoRepository;
         this.clienteRepository = clienteRepository;
         this.servicoRepository = servicoRepository;
         this.profissionalRepository = profissionalRepository;
         this.estabelecimentoRepository = estabelecimentoRepository;
+        this.disponibilidadeService = disponibilidadeService;
+    }
+
+    /**
+     * Valida antecipadamente (fail-fast) as regras de negócio antes de enfileirar no RabbitMQ:
+     * data futura, cliente, serviço ativo, profissional ativo, vínculo de empresa e conflito de horário.
+     */
+    @Transactional(readOnly = true)
+    public void validarDisponibilidadeParaEnfileiramento(String emailCliente, CriarAgendamentoRequestDTO dto) {
+        LocalDate dataAgendamento = LocalDate.parse(dto.data());
+        LocalTime horarioInicio = LocalTime.parse(dto.horarioInicio(), TIME_FORMATTER);
+        LocalDateTime dataHoraCompleta = LocalDateTime.of(dataAgendamento, horarioInicio);
+
+        if (dataHoraCompleta.isBefore(LocalDateTime.now())) {
+            throw new IllegalArgumentException("A data e horário do agendamento devem ser futuros.");
+        }
+
+        clienteRepository.findByEmail(emailCliente)
+                .orElseThrow(() -> new IllegalArgumentException("Cliente autenticado não encontrado com o e-mail: " + emailCliente));
+
+        Servico servico = servicoRepository.findById(dto.servicoId())
+                .orElseThrow(() -> new IllegalArgumentException("Serviço não encontrado com ID: " + dto.servicoId()));
+
+        if (servico.getStatus() != null && servico.getStatus().equalsIgnoreCase("inativo")) {
+            throw new IllegalArgumentException("O serviço selecionado não está ativo no momento.");
+        }
+
+        Profissional profissional = profissionalRepository.findById(dto.profissionalId())
+                .orElseThrow(() -> new IllegalArgumentException("Profissional não encontrado com ID: " + dto.profissionalId()));
+
+        if (profissional.getAtivo() != null && profissional.getAtivo() == 0) {
+            throw new IllegalArgumentException("O profissional selecionado não está ativo para agendamentos.");
+        }
+
+        Estabelecimento estabelecimento = estabelecimentoRepository.findById(servico.getEstabelecimentoId())
+                .orElseThrow(() -> new IllegalArgumentException("Estabelecimento do serviço não encontrado."));
+
+        if (servico.getEmpresaId() != null && profissional.getEmpresaId() != null
+                && !servico.getEmpresaId().equals(profissional.getEmpresaId())) {
+            throw new IllegalArgumentException("O profissional selecionado não pertence ao estabelecimento deste serviço.");
+        }
+
+        int duracaoMinutos = (servico.getDuracaoMinutos() != null && servico.getDuracaoMinutos() > 0)
+                ? servico.getDuracaoMinutos()
+                : 60;
+        LocalTime horarioFim = horarioInicio.plusMinutes(duracaoMinutos);
+        String horarioFimStr = horarioFim.format(TIME_FORMATTER);
+
+        if (disponibilidadeService != null) {
+            Integer empresaId = estabelecimento.getEmpresaId() != null
+                    ? estabelecimento.getEmpresaId()
+                    : estabelecimento.getId();
+            disponibilidadeService.validarFuncionamentoEBloqueios(
+                    empresaId, profissional.getId(), dataAgendamento, horarioInicio, horarioFim
+            );
+        }
+
+        List<Agendamento> conflitos = agendamentoRepository.buscarConflitos(
+                profissional.getId(),
+                dto.data(),
+                dto.horarioInicio(),
+                horarioFimStr
+        );
+
+        boolean temConflito = !conflitos.isEmpty()
+                || (disponibilidadeService != null
+                && disponibilidadeService.existeConflitoAgendamento(
+                        profissional.getId(), dto.data(), horarioInicio, horarioFim));
+
+        if (temConflito) {
+            throw new IllegalArgumentException("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário.");
+        }
     }
 
     /**
@@ -101,6 +187,16 @@ public class AgendamentoService {
         LocalTime horarioFim = horarioInicio.plusMinutes(duracaoMinutos);
         String horarioFimStr = horarioFim.format(TIME_FORMATTER);
 
+        // 7.1 Valida horário de funcionamento e bloqueios cadastrados pela gestão web
+        if (disponibilidadeService != null) {
+            Integer empresaId = estabelecimento.getEmpresaId() != null
+                    ? estabelecimento.getEmpresaId()
+                    : estabelecimento.getId();
+            disponibilidadeService.validarFuncionamentoEBloqueios(
+                    empresaId, profissional.getId(), dataAgendamento, horarioInicio, horarioFim
+            );
+        }
+
         // 8. Checagem de Conflito de Horário (Overlap Check)
         List<Agendamento> conflitos = agendamentoRepository.buscarConflitos(
                 profissional.getId(),
@@ -109,7 +205,12 @@ public class AgendamentoService {
                 horarioFimStr
         );
 
-        if (!conflitos.isEmpty()) {
+        boolean temConflito = !conflitos.isEmpty()
+                || (disponibilidadeService != null
+                && disponibilidadeService.existeConflitoAgendamento(
+                        profissional.getId(), dto.data(), horarioInicio, horarioFim));
+
+        if (temConflito) {
             throw new IllegalArgumentException("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário.");
         }
 

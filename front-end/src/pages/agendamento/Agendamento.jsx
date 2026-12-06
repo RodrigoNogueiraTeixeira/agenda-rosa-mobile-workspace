@@ -225,11 +225,23 @@ export default function Agendamento({
   const [profissionalSelecionado, setProfissionalSelecionado] = useState(null);
   const [mostrarListaProfissionais, setMostrarListaProfissionais] = useState(false);
 
-  // Estados de Data, Calendário e Horário
+  // Estados de Data, Calendário e Horário (integrado a horarios_funcionamento + bloqueios_horarios + agendamentos)
+  // Inicia na data atual (hoje) e sem nenhum horário pré-selecionado
   const [dataSelecionada, setDataSelecionada] = useState(dataHoje);
   const [mesCalendario, setMesCalendario] = useState(dataHoje.getMonth());
   const [anoCalendario, setAnoCalendario] = useState(dataHoje.getFullYear());
   const [calendarioVisivel, setCalendarioVisivel] = useState(false);
+  const [slotsHorarios, setSlotsHorarios] = useState(() =>
+    HORARIOS_PADRAO.map((h) => ({
+      horario: h,
+      disponivel: true,
+      status: 'DISPONIVEL',
+      motivo: null,
+    }))
+  );
+  const [lojaAberta, setLojaAberta] = useState(true);
+  const [mensagemDisponibilidade, setMensagemDisponibilidade] = useState('');
+  const [carregandoHorarios, setCarregandoHorarios] = useState(false);
   const [horarioSelecionado, setHorarioSelecionado] = useState('');
   const [observacoes, setObservacoes] = useState('');
 
@@ -244,7 +256,7 @@ export default function Agendamento({
   const [carregandoDados, setCarregandoDados] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [checkoutPixVisivel, setCheckoutPixVisivel] = useState(false);
-  const [agendamentoIdCriado, setAgendamentoIdCriado] = useState(1);
+  const [agendamentoIdCriado, setAgendamentoIdCriado] = useState(null);
   const [respostasAgendamento, setRespostasAgendamento] = useState(null);
   const [agendamentosExistentes, setAgendamentosExistentes] = useState([]);
 
@@ -397,6 +409,83 @@ export default function Agendamento({
     }
   }, [servicosSelecionadosIds, todosProfissionais]);
 
+  // Carrega grade real de horários (funcionamento da loja, bloqueios e horários ocupados do profissional)
+  // Considera a DURAÇÃO TOTAL de todos os serviços selecionados para não aceitar horários que invadam um ocupado.
+  const servicoPrincipalSelecionadoId = servicosSelecionadosIds[0] || null;
+  const duracaoTotalMinutos = servicosMarcados.reduce(
+    (acc, item) => acc + (Number(item.duracaoMinutos) > 0 ? Number(item.duracaoMinutos) : 60),
+    0
+  );
+  const dataISOSelecionada = formatarDataISO(dataSelecionada);
+
+  useEffect(() => {
+    let ativo = true;
+
+    async function carregarDisponibilidadeHorarios() {
+      if (
+        !loja?.id ||
+        carregandoDados ||
+        typeof estabelecimentoService.consultarHorariosDisponiveis !== 'function'
+      ) {
+        return;
+      }
+
+      setCarregandoHorarios(true);
+      try {
+        const resp = await estabelecimentoService.consultarHorariosDisponiveis(
+          loja.id,
+          {
+            data: dataISOSelecionada,
+            profissionalId: profissionalSelecionado?.id,
+            servicoId: servicoPrincipalSelecionadoId,
+            duracaoMinutos: duracaoTotalMinutos > 0 ? duracaoTotalMinutos : 60,
+          }
+        );
+
+        if (!ativo || !resp) return;
+
+        const aberto = Boolean(resp.aberto);
+        const listaSlots = Array.isArray(resp.horarios) ? resp.horarios : [];
+
+        setLojaAberta(aberto);
+        setMensagemDisponibilidade(resp.mensagem || '');
+        setSlotsHorarios(listaSlots);
+
+        if (!aberto) {
+          setHorarioSelecionado('');
+          return;
+        }
+
+        setHorarioSelecionado((atual) => {
+          if (!atual) return '';
+          const atualAindaLivre = listaSlots.some(
+            (s) =>
+              s.horario === atual &&
+              s.disponivel &&
+              !horarioJaPassou(dataSelecionada, s.horario)
+          );
+          return atualAindaLivre ? atual : '';
+        });
+      } catch {
+        // Mantém horários padrão caso o endpoint ainda não esteja disponível no servidor
+      } finally {
+        if (ativo) setCarregandoHorarios(false);
+      }
+    }
+
+    carregarDisponibilidadeHorarios();
+    return () => {
+      ativo = false;
+    };
+  }, [
+    loja?.id,
+    carregandoDados,
+    dataISOSelecionada,
+    profissionalSelecionado?.id,
+    servicoPrincipalSelecionadoId,
+    duracaoTotalMinutos,
+  ]);
+
   // Calcula a soma total dos serviços marcados
   const totalPagar = servicosMarcados.reduce(
     (acc, item) => acc + (Number(item.preco) || 0),
@@ -422,7 +511,7 @@ export default function Agendamento({
           Number(ag.profissionalId) === Number(profissionalSelecionado.id)) ||
         (ag.nomeProfissional &&
           String(ag.nomeProfissional).trim().toLowerCase() ===
-            String(profissionalSelecionado.nome || '').trim().toLowerCase());
+          String(profissionalSelecionado.nome || '').trim().toLowerCase());
 
       if (!mesmoProfissional) return false;
 
@@ -430,11 +519,31 @@ export default function Agendamento({
     });
   }
 
-  // Lista de horários disponíveis (não passados e não ocupados pelo profissional)
-  const horariosLivres = HORARIOS_PADRAO.filter(
-    (h) =>
-      !horarioJaPassou(dataSelecionada, h) && !horarioOcupadoParaProfissional(h)
-  );
+  // Combina a grade real vinda da API (funcionamento, bloqueios e ocupações)
+  // com a validação local de horário passado e agendamentos recém-criados na sessão
+  const slotsHorariosEnriquecidos = slotsHorarios.map((slot) => {
+    const passou = horarioJaPassou(dataSelecionada, slot.horario);
+    const ocupadoLocal =
+      !passou && horarioOcupadoParaProfissional(slot.horario);
+    const disponivelFinal = Boolean(slot.disponivel) && !passou && !ocupadoLocal;
+    const statusFinal = !slot.disponivel
+      ? slot.status || 'OCUPADO'
+      : passou
+        ? 'ENCERRADO'
+        : ocupadoLocal
+          ? 'OCUPADO'
+          : 'DISPONIVEL';
+
+    return {
+      ...slot,
+      disponivel: disponivelFinal,
+      status: statusFinal,
+    };
+  });
+
+  const quantidadeHorariosLivres = slotsHorariosEnriquecidos.filter(
+    (s) => s.disponivel
+  ).length;
 
   // Sempre que a data, o profissional ou os agendamentos mudarem, limpa o horário se ele tiver ficado inválido (passado ou ocupado)
   useEffect(() => {
@@ -573,6 +682,7 @@ export default function Agendamento({
 
       const respostas = await agendamentoService.criarMultiplosAgendamentos({
         servicosIds: servicosSelecionadosIds,
+        servicosDetalhes: servicosMarcados,
         profissionalId: profissionalSelecionado.id,
         data: dataISO,
         horarioInicio: horarioSelecionado,
@@ -584,11 +694,49 @@ export default function Agendamento({
         (acc, item) => acc + (Number(item.duracaoMinutos) || 60),
         0
       );
-      const primeiroAgendamentoId =
-        (Array.isArray(respostas) && respostas[0]?.id) || Date.now();
+      let primeiroAgendamentoId =
+        Array.isArray(respostas) && respostas[0]?.id ? respostas[0].id : null;
+
+      // Como o POST /agendamentos é assíncrono (RabbitMQ) e retorna protocolo sem id,
+      // aguarda o consumidor gravar no banco e busca EXATAMENTE o agendamento recém-criado.
+      if (
+        !primeiroAgendamentoId &&
+        typeof agendamentoService.listarMeusAgendamentos === 'function'
+      ) {
+        const servicoPrincipalId = Number(servicosSelecionadosIds[0]);
+        const profId = Number(profissionalSelecionado.id);
+
+        for (let tentativa = 0; tentativa < 5; tentativa += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 750));
+          try {
+            const lista = await agendamentoService.listarMeusAgendamentos();
+            if (Array.isArray(lista)) {
+              const candidatos = lista
+                .filter(
+                  (a) =>
+                    Number(a?.servicoId) === servicoPrincipalId &&
+                    Number(a?.profissionalId) === profId &&
+                    a?.data === dataISO &&
+                    a?.horarioInicio === horarioSelecionado &&
+                    String(a?.status || '')
+                      .toLowerCase()
+                      .includes('aguardando')
+                )
+                .sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+
+              if (candidatos[0]?.id) {
+                primeiroAgendamentoId = candidatos[0].id;
+                break;
+              }
+            }
+          } catch {
+            // Tenta novamente enquanto a fila finaliza a gravação
+          }
+        }
+      }
 
       const novoRegistroLocal = {
-        id: primeiroAgendamentoId,
+        id: primeiroAgendamentoId || Date.now(),
         estabelecimentoId: loja?.id || 1,
         estabelecimentoNome: loja?.nome || 'Boutique de Unhas Sensual',
         nomeServico: nomesServicos,
@@ -602,38 +750,61 @@ export default function Agendamento({
         observacoes: observacoes ? observacoes.trim() : '',
       };
 
-      if (agendamentoService.registrarAgendamentoLocal) {
+      // Atualiza estado local para refletir imediatamente o horário ocupado na sessão
+      setAgendamentosExistentes((atuais) => [novoRegistroLocal, ...atuais]);
+      if (
+        Array.isArray(respostas) &&
+        String(respostas[0]?.protocolo || '').startsWith('web-') &&
+        agendamentoService.registrarAgendamentoLocal
+      ) {
         agendamentoService.registrarAgendamentoLocal(novoRegistroLocal);
       }
-      setAgendamentosExistentes((atuais) => [novoRegistroLocal, ...atuais]);
 
       setAgendamentoIdCriado(primeiroAgendamentoId);
       setRespostasAgendamento(respostas);
 
-      // Abre a tela/modal de Checkout Pix do Mercado Pago na etapa final do agendamento (SCRUM-32)
-      setCheckoutPixVisivel(true);
+      // Só abre o Checkout Pix automaticamente se o ID real da reserva já estiver disponível
+      if (primeiroAgendamentoId) {
+        setCheckoutPixVisivel(true);
+      }
 
       Alert.alert(
         'Agendamento Confirmado!',
-        `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi registrado com sucesso! Prossiga para o Checkout Pix do Mercado Pago.`,
-        [
-          {
-            text: 'Ir para Checkout Pix',
-            onPress: () => setCheckoutPixVisivel(true),
-          },
-          {
-            text: 'Concluir',
-            style: 'cancel',
-            onPress: () => {
-              setCheckoutPixVisivel(false);
-              if (onAgendamentoConcluido) {
-                onAgendamentoConcluido(respostas);
-              } else if (onVoltar) {
-                onVoltar();
-              }
+        primeiroAgendamentoId
+          ? `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi registrado com sucesso! Prossiga para o Checkout Pix do Mercado Pago.`
+          : `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi enviado para processamento! Acesse "Meus Agendamentos" para realizar o pagamento via Pix.`,
+        primeiroAgendamentoId
+          ? [
+            {
+              text: 'Ir para Checkout Pix',
+              onPress: () => setCheckoutPixVisivel(true),
             },
-          },
-        ]
+            {
+              text: 'Concluir',
+              style: 'cancel',
+              onPress: () => {
+                setCheckoutPixVisivel(false);
+                if (onAgendamentoConcluido) {
+                  onAgendamentoConcluido(respostas);
+                } else if (onVoltar) {
+                  onVoltar();
+                }
+              },
+            },
+          ]
+          : [
+            {
+              text: 'Ir para Meus Agendamentos',
+              onPress: () => {
+                setCheckoutPixVisivel(false);
+                if (onAgendamentoConcluido) {
+                  onAgendamentoConcluido(respostas);
+                } else if (onVoltar) {
+                  onVoltar();
+                }
+              },
+            },
+          ]
       );
     } catch (error) {
       Alert.alert(
@@ -867,57 +1038,93 @@ export default function Agendamento({
           <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>
             Horário disponível
           </Text>
-          <Text style={styles.freeSlotsText}>
-            {horariosLivres.length === 1
-              ? '1 horário livre'
-              : `${horariosLivres.length} horários livres`}
+          <Text
+            style={[
+              styles.freeSlotsText,
+              (!lojaAberta || quantidadeHorariosLivres === 0) && {
+                color: '#DC2626',
+              },
+            ]}
+          >
+            {carregandoHorarios
+              ? 'Verificando...'
+              : !lojaAberta
+                ? 'Fechado neste dia'
+                : quantidadeHorariosLivres === 1
+                  ? '1 horário livre'
+                  : `${quantidadeHorariosLivres} horários livres`}
           </Text>
         </View>
 
-        <View style={styles.timeSlotsRow}>
-          {HORARIOS_PADRAO.map((horario) => {
-            const passou = horarioJaPassou(dataSelecionada, horario);
-            const ocupado = !passou && horarioOcupadoParaProfissional(horario);
-            const bloqueado = passou || ocupado;
-            const ativo = !bloqueado && horarioSelecionado === horario;
-
-            return (
-              <TouchableOpacity
-                key={horario}
-                style={[
-                  styles.timeSlotPill,
-                  ativo && styles.timeSlotPillSelected,
-                  bloqueado && styles.timeSlotPillDisabled,
-                ]}
-                onPress={() => !bloqueado && setHorarioSelecionado(horario)}
-                activeOpacity={0.75}
-                disabled={enviando || bloqueado}
-                accessibilityLabel={
-                  ocupado
-                    ? `Horário ${horario} ocupado`
-                    : passou
-                      ? `Horário ${horario} encerrado`
-                      : `Horário ${horario}`
-                }
-              >
-                <Text
-                  style={[
-                    styles.timeSlotText,
-                    ativo && styles.timeSlotTextSelected,
-                    bloqueado && styles.timeSlotTextDisabled,
-                  ]}
-                >
-                  {horario}
-                </Text>
-                {bloqueado && (
-                  <Text style={styles.timeSlotStatusSubtext}>
-                    {ocupado ? 'Ocupado' : 'Encerrado'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-            );
-          })}
+        <View style={styles.timeSlotLegendRow}>
+          <View style={styles.legendItem}>
+            <View style={styles.legendDotAvailable} />
+            <Text style={styles.legendText}>Disponível</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={styles.legendDotUnavailable} />
+            <Text style={styles.legendText}>Ocupado / Bloqueado</Text>
+          </View>
         </View>
+
+        {carregandoHorarios ? (
+          <ActivityIndicator
+            color={theme.colors.primary}
+            style={{ marginVertical: 14 }}
+          />
+        ) : !lojaAberta ? (
+          <View style={styles.closedDayBox}>
+            <MaterialCommunityIcons
+              name="store-off-outline"
+              size={20}
+              color="#DC2626"
+            />
+            <Text style={styles.closedDayText}>
+              {mensagemDisponibilidade ||
+                'Estabelecimento fechado ou com agenda bloqueada nesta data.'}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.timeSlotsRow}>
+            {slotsHorariosEnriquecidos.map((slot) => {
+              const horario = slot.horario;
+              const indisponivel = !slot.disponivel;
+              const ativo = !indisponivel && horarioSelecionado === horario;
+              return (
+                <TouchableOpacity
+                  key={horario}
+                  style={[
+                    styles.timeSlotPill,
+                    ativo && styles.timeSlotPillSelected,
+                    indisponivel && styles.timeSlotPillUnavailable,
+                  ]}
+                  onPress={() => {
+                    if (!indisponivel) {
+                      setHorarioSelecionado(horario);
+                    }
+                  }}
+                  activeOpacity={indisponivel ? 1 : 0.75}
+                  disabled={enviando || indisponivel}
+                  accessibilityLabel={
+                    indisponivel
+                      ? `Horário ${horario} indisponível`
+                      : `Selecionar horário ${horario}`
+                  }
+                >
+                  <Text
+                    style={[
+                      styles.timeSlotText,
+                      ativo && styles.timeSlotTextSelected,
+                      indisponivel && styles.timeSlotTextUnavailable,
+                    ]}
+                  >
+                    {horario}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
 
         {/* Observações */}
         <View style={styles.fieldGroup}>
@@ -1034,9 +1241,14 @@ export default function Agendamento({
         </View>
 
         <TouchableOpacity
-          style={[styles.confirmButton, enviando && { opacity: 0.75 }]}
+          style={[
+            styles.confirmButton,
+            (enviando || carregandoHorarios || !lojaAberta || !horarioSelecionado) && {
+              opacity: 0.65,
+            },
+          ]}
           onPress={handleConfirmarAgendamento}
-          disabled={enviando}
+          disabled={enviando || carregandoHorarios || !lojaAberta || !horarioSelecionado}
           activeOpacity={0.85}
         >
           {enviando ? (

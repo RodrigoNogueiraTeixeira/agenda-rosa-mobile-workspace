@@ -2,6 +2,7 @@ package com.agendarosa.service;
 
 import com.agendarosa.dto.LembreteWhatsappResponseDTO;
 import com.agendarosa.model.Agendamento;
+import com.agendarosa.model.Cliente;
 import com.agendarosa.model.Estabelecimento;
 import com.agendarosa.model.Servico;
 import com.agendarosa.repository.AgendamentoRepository;
@@ -91,9 +92,10 @@ class WhatsappLembreteServiceTest {
         assertTrue(lembrete.mensagemFormatada().contains("Studio Glamour"));
         // 3. Fala qual serviço foi agendado
         assertTrue(lembrete.mensagemFormatada().contains("Design de Sobrancelhas"));
-        // 4. Encaminha link direto para GPS
+        // 4. Encaminha link direto para GPS sem parâmetro '?' (evita erro %3F / 404 no WhatsApp)
         assertNotNull(lembrete.linkGps());
-        assertTrue(lembrete.linkGps().startsWith("https://www.google.com/maps/search/?api=1&query="));
+        assertTrue(lembrete.linkGps().startsWith("https://www.google.com/maps/place/"));
+        assertFalse(lembrete.linkGps().contains("?"));
         assertTrue(lembrete.mensagemFormatada().contains("📍 *Como chegar (GPS):*"));
         assertTrue(lembrete.mensagemFormatada().contains(lembrete.linkGps()));
     }
@@ -139,6 +141,67 @@ class WhatsappLembreteServiceTest {
         assertTrue(lembrete.mensagemFormatada().contains("Limpeza de Pele Profunda"));
         assertTrue(lembrete.mensagemFormatada().contains("1 hora e 30 minutos"));
         assertTrue(lembrete.mensagemFormatada().contains("📍 *Como chegar (GPS):*"));
-        assertTrue(lembrete.mensagemFormatada().contains("query=-23.601,-46.662"));
+        assertTrue(lembrete.mensagemFormatada().contains("/maps/place/-23.601,-46.662"));
+    }
+
+    @Test
+    @DisplayName("Deve enviar 1 bloco de texto separado no WhatsApp para cada agendamento ativo com o link do mapa")
+    void deveEnviarBlocosSeparadosParaCadaAgendamentoAtivo() {
+        Cliente cliente = new Cliente();
+        cliente.setId(1);
+        cliente.setNome("Mariana Silva");
+        cliente.setEmail("mariana@email.com");
+
+        Agendamento ag1 = new Agendamento();
+        ag1.setId(101);
+        ag1.setClienteId(1);
+        ag1.setEstabelecimentoId(10);
+        ag1.setServicoId(20);
+        ag1.setNomeCliente("Mariana Silva");
+        ag1.setTelefoneCliente("62983430716");
+        ag1.setEstabelecimentoNome("Salão da Bia");
+        ag1.setProfissional("Ana Paula");
+        ag1.setDataAgendamento("2026-11-29");
+        ag1.setHorarioInicio("16:00");
+        ag1.setStatus("Confirmado");
+
+        Agendamento ag2 = new Agendamento();
+        ag2.setId(102);
+        ag2.setClienteId(1);
+        ag2.setEstabelecimentoId(10);
+        ag2.setServicoId(20);
+        ag2.setNomeCliente("Mariana Silva");
+        ag2.setTelefoneCliente("62983430716");
+        ag2.setEstabelecimentoNome("Studio Bella");
+        ag2.setProfissional("Camila");
+        ag2.setDataAgendamento("2026-11-30");
+        ag2.setHorarioInicio("10:30");
+        ag2.setStatus("Aguardando Pagamento");
+
+        when(clienteRepository.findByEmail("mariana@email.com")).thenReturn(Optional.of(cliente));
+        when(agendamentoRepository.findByClienteIdOrderByDataDescHorarioDesc(1)).thenReturn(List.of(ag1, ag2));
+        when(servicoRepository.findById(20)).thenReturn(Optional.of(
+                new Servico(20, 10, "Manicure Completa", 45.0, 4500, "Unhas", 45, "Unhas", "ativo")
+        ));
+        when(estabelecimentoRepository.findById(10)).thenReturn(Optional.of(
+                new Estabelecimento(10, "Salão da Bia", "São Paulo", "Moema", "Rua das Flores, 50", "04517-000", null, -23.600, -46.660, 1)
+        ));
+
+        List<LembreteWhatsappResponseDTO> blocos = whatsappLembreteService.enviarBlocosAgendamentosCliente("mariana@email.com");
+
+        assertEquals(2, blocos.size());
+        assertEquals(WhatsappLembreteService.TIPO_RESUMO_AGENDAMENTO, blocos.get(0).tipoLembrete());
+        assertEquals("5562*****0716", blocos.get(0).telefoneCliente());
+        assertTrue(blocos.get(0).mensagemFormatada().contains("(1/2)"));
+        assertTrue(blocos.get(1).mensagemFormatada().contains("(2/2)"));
+        assertTrue(blocos.get(0).linkGps().equals("https://www.google.com/maps/place/-23.6,-46.66"));
+    }
+
+    @Test
+    @DisplayName("Deve mascarar o telefone do cliente preservando apenas prefixo e 4 dígitos finais (LGPD)")
+    void deveMascararTelefoneClienteComSeguranca() {
+        assertEquals("5562*****0716", whatsappLembreteService.mascararTelefone("5562983430716"));
+        assertEquals("62*****0716", whatsappLembreteService.mascararTelefone("(62) 98343-0716"));
+        assertEquals("", whatsappLembreteService.mascararTelefone(""));
     }
 }

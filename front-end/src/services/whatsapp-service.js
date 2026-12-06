@@ -4,14 +4,15 @@ export const TIPO_LEMBRETE_VESPERA = 'VESPERA_1_DIA';
 export const TIPO_LEMBRETE_1H30 = 'PRE_ATENDIMENTO_1H30';
 
 /**
- * Gera o link direto de GPS para navegação no Google Maps / Waze.
+ * Gera o link direto de mapa sem parâmetros '?' (/maps/place/...) para evitar
+ * erros de codificação (%3F / 404) ao abrir a partir do WhatsApp.
  */
 export function gerarLinkGps(endereco = '', latitude = null, longitude = null) {
   if (latitude && longitude) {
-    return `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
+    return `https://www.google.com/maps/place/${latitude},${longitude}`;
   }
   if (endereco && !endereco.toLowerCase().includes('consulte no aplicativo')) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(endereco)}`;
+    return `https://www.google.com/maps/place/${encodeURIComponent(endereco)}`;
   }
   return 'https://www.google.com/maps';
 }
@@ -114,11 +115,30 @@ export function formatarTelefoneWhatsapp(telefone = '') {
 }
 
 /**
+ * Mascara o telefone para exibição segura (LGPD), preservando apenas prefixo e 4 dígitos finais.
+ */
+export function mascararTelefoneWhatsapp(telefone = '') {
+  const digitos = String(telefone || '').replace(/\D/g, '');
+  if (!digitos) return '';
+  if (digitos.length <= 4) return '****';
+  if (digitos.length <= 8) {
+    return `${'*'.repeat(digitos.length - 4)}${digitos.slice(-4)}`;
+  }
+  const prefixoLen = digitos.startsWith('55') ? 4 : 2;
+  const prefixo = digitos.slice(0, prefixoLen);
+  const sufixo = digitos.slice(-4);
+  const meioLen = Math.max(4, digitos.length - prefixoLen - 4);
+  return `${prefixo}${'*'.repeat(meioLen)}${sufixo}`;
+}
+
+/**
  * Gera a URL oficial wa.me do WhatsApp com a mensagem codificada.
  */
 export function gerarLinkWhatsapp(telefone, mensagem) {
   const numeroE164 = formatarTelefoneWhatsapp(telefone);
-  const textoCodificado = encodeURIComponent(mensagem || '');
+  const textoCodificado = encodeURIComponent(mensagem || '')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
   return numeroE164
     ? `https://wa.me/${numeroE164}?text=${textoCodificado}`
     : `https://wa.me/?text=${textoCodificado}`;
@@ -156,6 +176,7 @@ export const whatsappService = {
     return {
       agendamentoId: agendamentoId || 1,
       ...dadosComGps,
+      telefoneCliente: mascararTelefoneWhatsapp(dadosFallback.telefoneCliente),
       tipoLembrete: tipoFinal,
       minutosRestantes: tipoFinal === TIPO_LEMBRETE_VESPERA ? 1440 : 90,
       mensagemFormatada,
@@ -165,12 +186,21 @@ export const whatsappService = {
   },
 
   /**
-   * Lista os lembretes configurados dos agendamentos ativos do cliente autenticado.
+   * Lista os lembretes configurados dos agendamentos ativos do cliente autenticado (via JWT).
    */
-  async listarMeusLembretes(email = '') {
-    const query = email ? `?email=${encodeURIComponent(email)}` : '';
-    return request(`/estabelecimentos/whatsapp/lembretes/meus${query}`, {
+  async listarMeusLembretes() {
+    return request('/estabelecimentos/whatsapp/lembretes/meus', {
       method: 'GET',
+    });
+  },
+
+  /**
+   * Dispara os agendamentos ativos do cliente autenticado em blocos de texto separados para o WhatsApp
+   * (silencioso via Meta Cloud API em produção, ou retornando os blocos/links em fallback local).
+   */
+  async enviarMeusAgendamentosWhatsapp() {
+    return request('/estabelecimentos/whatsapp/lembretes/enviar-meus', {
+      method: 'POST',
     });
   },
 };

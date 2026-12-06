@@ -60,22 +60,36 @@ public class WhatsappLembreteController {
 
     /**
      * Lista os lembretes configurados para os agendamentos ativos do cliente autenticado.
+     * Exige autenticação via JWT para proteger dados pessoais (LGPD).
      * Rota: GET /api/v1/estabelecimentos/whatsapp/lembretes/meus
      */
     @GetMapping("/lembretes/meus")
     public ResponseEntity<List<LembreteWhatsappResponseDTO>> listarMeusLembretes(
-            Authentication authentication,
-            @RequestParam(required = false) String email
+            Authentication authentication
     ) {
-        String emailCliente = (authentication != null && authentication.getName() != null)
-                ? authentication.getName()
-                : email;
-
-        if (emailCliente == null || emailCliente.isBlank()) {
-            throw new IllegalArgumentException("Informe o e-mail do cliente ou autentique-se para consultar seus lembretes.");
+        if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
+            throw new IllegalArgumentException("Autentique-se na sua conta para consultar seus lembretes do WhatsApp.");
         }
 
-        List<LembreteWhatsappResponseDTO> lembretes = whatsappLembreteService.listarLembretesDoCliente(emailCliente);
+        List<LembreteWhatsappResponseDTO> lembretes = whatsappLembreteService.listarLembretesDoCliente(authentication.getName());
         return ResponseEntity.ok(lembretes);
+    }
+
+    /**
+     * Envia os agendamentos ativos do cliente autenticado em blocos de texto separados para o WhatsApp
+     * (1 mensagem por agendamento com link do mapa).
+     * Exige autenticação via JWT para proteger dados pessoais (LGPD).
+     * Rota: POST /api/v1/estabelecimentos/whatsapp/lembretes/enviar-meus
+     */
+    @PostMapping("/lembretes/enviar-meus")
+    public ResponseEntity<List<LembreteWhatsappResponseDTO>> enviarMeusAgendamentosWhatsapp(
+            Authentication authentication
+    ) {
+        if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
+            throw new IllegalArgumentException("Autentique-se na sua conta para enviar seus agendamentos no WhatsApp.");
+        }
+
+        List<LembreteWhatsappResponseDTO> enviados = whatsappLembreteService.enviarBlocosAgendamentosCliente(authentication.getName());
+        return ResponseEntity.ok(enviados);
     }
 }

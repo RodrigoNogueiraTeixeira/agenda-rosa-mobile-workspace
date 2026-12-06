@@ -1,10 +1,23 @@
 package com.agendarosa.service;
 
+import com.agendarosa.dto.AgendamentoResponseDTO;
 import com.agendarosa.dto.ConsultaIaRequestDTO;
+import com.agendarosa.dto.CriarAgendamentoRequestDTO;
 import com.agendarosa.dto.EstabelecimentoCardResponseDTO;
+import com.agendarosa.dto.LembreteWhatsappResponseDTO;
+import com.agendarosa.dto.MensagemHistoricoIaDTO;
+import com.agendarosa.dto.PropostaAgendamentoIaDTO;
 import com.agendarosa.dto.RecomendacaoIaResponseDTO;
 import com.agendarosa.dto.ServicoDestaqueDTO;
+import com.agendarosa.model.Agendamento;
+import com.agendarosa.model.Estabelecimento;
+import com.agendarosa.model.Profissional;
+import com.agendarosa.model.Servico;
+import com.agendarosa.repository.AgendamentoRepository;
 import com.agendarosa.repository.AvaliacaoRepository;
+import com.agendarosa.repository.EstabelecimentoRepository;
+import com.agendarosa.repository.ProfissionalRepository;
+import com.agendarosa.repository.ServicoRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,12 +29,19 @@ import org.springframework.web.client.RestClient;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.Normalizer;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -35,6 +55,12 @@ public class AssistenteIaService {
 
     private static final Logger log = LoggerFactory.getLogger(AssistenteIaService.class);
     private static final String GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+
+    /**
+     * Quantidade máxima de mensagens recentes mantidas na memória de contexto da conversa
+     * (3 últimos turnos completos = até 3 mensagens da cliente + 3 respostas da Assistente Rosa).
+     */
+    public static final int LIMITE_MENSAGENS_MEMORIA = 6;
 
     public static final String MENSAGEM_FORA_DO_ESCOPO =
             "Olá! Sou a Assistente Rosa 🌸, consultora virtual exclusiva do Agenda Rosa. "
@@ -103,6 +129,37 @@ public class AssistenteIaService {
     private final AvaliacaoRepository avaliacaoRepository;
     private final RestClient restClient;
 
+    @Autowired(required = false)
+    private EstabelecimentoRepository estabelecimentoRepository;
+
+    @Autowired(required = false)
+    private ServicoRepository servicoRepository;
+
+    @Autowired(required = false)
+    private ProfissionalRepository profissionalRepository;
+
+    @Autowired(required = false)
+    private AgendamentoRepository agendamentoRepository;
+
+    @Autowired(required = false)
+    private AgendamentoService agendamentoService;
+
+    @Autowired(required = false)
+    private WhatsappLembreteService whatsappLembreteService;
+
+    private static final Pattern PADRAO_HORARIO = Pattern.compile(
+            "(?:as\\s+|às\\s+|para\\s+as\\s+|para\\s+às\\s+|pra\\s+as\\s+|pra\\s+às\\s+|horario\\s+|horário\\s+)?\\b([01]?\\d|2[0-3])\\s*(?:(?::|h)\\s*([0-5]\\d)?|\\s*horas?)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern PADRAO_DATA_BR = Pattern.compile("\\b([0-3]?\\d)/([01]?\\d)(?:/(\\d{4}))?\\b");
+    private static final Pattern PADRAO_DATA_ISO = Pattern.compile("\\b(\\d{4}-\\d{2}-\\d{2})\\b");
+    private static final DateTimeFormatter FORMATO_HORA = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter FORMATO_DATA_BR = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final Set<String> STOP_WORDS_SALAO = Set.of(
+            "salao", "studio", "estudio", "clinica", "espaco", "beleza", "estetica",
+            "da", "do", "de", "das", "dos", "no", "na", "em", "para", "pra", "com"
+    );
+
     @Autowired
     public AssistenteIaService(
             EstabelecimentoService estabelecimentoService,
@@ -126,14 +183,24 @@ public class AssistenteIaService {
     }
 
     /**
-     * Consulta a Assistente Rosa tratando a cliente pelo nome e aplicando o Guardrail de Escopo.
+     * Consulta a Assistente Rosa tratando a cliente pelo nome, mantendo memória das últimas
+     * mensagens da conversa e aplicando o Guardrail de Escopo.
      */
     public RecomendacaoIaResponseDTO consultarAssistente(ConsultaIaRequestDTO dto) {
+        return consultarAssistente(dto, null);
+    }
+
+    /**
+     * Consulta a Assistente Rosa com suporte ao e-mail autenticado para listar agendamentos
+     * da cliente e oferecer o envio em blocos separados para o WhatsApp.
+     */
+    public RecomendacaoIaResponseDTO consultarAssistente(ConsultaIaRequestDTO dto, String emailCliente) {
         String pergunta = dto.pergunta() != null ? dto.pergunta().trim() : "";
         String primeiroNome = extrairPrimeiroNome(dto.nomeCliente());
+        List<MensagemHistoricoIaDTO> historicoRecente = normalizarHistoricoRecente(dto.historico());
 
         // GUARDRAIL DE ESCOPO: Bloqueia qualquer pergunta fora do escopo do negócio
-        if (!isPerguntaDentroDoEscopoDoNegocio(pergunta)) {
+        if (!isPerguntaDentroDoEscopoDoNegocio(pergunta, historicoRecente)) {
             log.info("🛡️ [Guardrail IA] Pergunta fora do escopo do negócio bloqueada: '{}'", pergunta);
             String mensagemRecusa = (primeiroNome != null)
                     ? "Olá, " + primeiroNome + "! Sou a Assistente Rosa 🌸, consultora virtual exclusiva do Agenda Rosa. "
@@ -152,8 +219,17 @@ public class AssistenteIaService {
             );
         }
 
-        String categoriaDetectada = identificarCategoriaPorTexto(pergunta);
-        String dicaPreAtendimento = gerarDicaPreAtendimentoLocal(categoriaDetectada != null ? categoriaDetectada : pergunta);
+        // Consulta direta dos agendamentos da cliente com oferta de envio em blocos no WhatsApp
+        if (isConsultaMeusAgendamentos(pergunta)) {
+            RecomendacaoIaResponseDTO respostaAgendamentos = montarRespostaMeusAgendamentos(primeiroNome, emailCliente);
+            if (respostaAgendamentos != null) {
+                return respostaAgendamentos;
+            }
+        }
+
+        String categoriaDetectada = identificarCategoriaComContexto(pergunta, historicoRecente);
+        String textoReferenciaDica = categoriaDetectada != null ? categoriaDetectada : pergunta;
+        String dicaPreAtendimento = gerarDicaPreAtendimentoLocal(textoReferenciaDica);
 
         // 1. Busca estabelecimentos reais no banco aplicando cidade se informada
         List<EstabelecimentoCardResponseDTO> catalogo = estabelecimentoService.buscarLojas(
@@ -177,6 +253,21 @@ public class AssistenteIaService {
                 dto.longitudeCliente()
         );
 
+        // 2.5 Fluxo de agendamento assistido com pedido de confirmação
+        RecomendacaoIaResponseDTO respostaAgendamentoAssistido = tentarPrepararAgendamentoAssistido(
+                primeiroNome,
+                pergunta,
+                categoriaDetectada,
+                dicaPreAtendimento,
+                dto.cidade(),
+                catalogo,
+                recomendados,
+                historicoRecente
+        );
+        if (respostaAgendamentoAssistido != null) {
+            return respostaAgendamentoAssistido;
+        }
+
         // 3. Tenta enriquecer a resposta com Google Gemini API se a chave estiver configurada
         if (geminiApiKey != null && !geminiApiKey.isBlank()) {
             try {
@@ -187,9 +278,10 @@ public class AssistenteIaService {
                         dto.orcamentoMaximo(),
                         dto.latitudeCliente(),
                         dto.longitudeCliente(),
-                        recomendados
+                        recomendados,
+                        historicoRecente
                 );
-                String respostaGemini = chamarGeminiTexto(prompt);
+                String respostaGemini = chamarGeminiComHistorico(prompt, historicoRecente);
                 if (respostaGemini != null && !respostaGemini.isBlank()) {
                     return new RecomendacaoIaResponseDTO(
                             respostaGemini.trim(),
@@ -213,7 +305,8 @@ public class AssistenteIaService {
                 dto.orcamentoMaximo(),
                 dto.latitudeCliente(),
                 dto.longitudeCliente(),
-                recomendados
+                recomendados,
+                historicoRecente
         );
 
         return new RecomendacaoIaResponseDTO(
@@ -223,6 +316,38 @@ public class AssistenteIaService {
                 recomendados,
                 "Assistente Rosa IA (Motor Consultivo Local)"
         );
+    }
+
+    /**
+     * Filtra, higieniza e limita o histórico às últimas mensagens recentes da conversa
+     * (até LIMITE_MENSAGENS_MEMORIA = 6 mensagens, equivalente aos 3 últimos turnos completos).
+     */
+    public List<MensagemHistoricoIaDTO> normalizarHistoricoRecente(List<MensagemHistoricoIaDTO> historico) {
+        if (historico == null || historico.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<MensagemHistoricoIaDTO> validas = new ArrayList<>();
+        for (MensagemHistoricoIaDTO item : historico) {
+            if (item == null || item.texto() == null || item.texto().isBlank()) {
+                continue;
+            }
+            String remNorm = normalizarTexto(item.remetente());
+            String remetenteNormalizado = (remNorm.equals("cliente") || remNorm.equals("user") || remNorm.equals("usuario"))
+                    ? "cliente"
+                    : "rosa";
+            String textoLimpo = item.texto().trim();
+            if (textoLimpo.length() > 1000) {
+                textoLimpo = textoLimpo.substring(0, 1000);
+            }
+            validas.add(new MensagemHistoricoIaDTO(remetenteNormalizado, textoLimpo));
+        }
+
+        if (validas.size() <= LIMITE_MENSAGENS_MEMORIA) {
+            return List.copyOf(validas);
+        }
+
+        return List.copyOf(validas.subList(validas.size() - LIMITE_MENSAGENS_MEMORIA, validas.size()));
     }
 
     /**
@@ -243,14 +368,37 @@ public class AssistenteIaService {
      * Valida se a mensagem enviada pertence estritamente ao domínio de negócio do Agenda Rosa.
      */
     public boolean isPerguntaDentroDoEscopoDoNegocio(String pergunta) {
+        return isPerguntaDentroDoEscopoDoNegocio(pergunta, Collections.emptyList());
+    }
+
+    /**
+     * Valida se a mensagem pertence ao domínio do Agenda Rosa, aceitando perguntas de continuação
+     * quando já existe contexto válido nas mensagens recentes da conversa (sem nunca relaxar
+     * bloqueios de segurança, LGPD ou temas explicitamente fora do escopo).
+     */
+    public boolean isPerguntaDentroDoEscopoDoNegocio(String pergunta, List<MensagemHistoricoIaDTO> historico) {
         String normalizada = normalizarTexto(pergunta);
         if (normalizada.isBlank()) {
             return false;
         }
 
+        if (possuiTermoBloqueado(normalizada)) {
+            return false;
+        }
+
+        if (correspondeAoDominioNegocio(normalizada)) {
+            return true;
+        }
+
+        // Permite perguntas de continuação (ex.: "e qual o mais barato?", "tem algum mais perto?",
+        // "e amanhã?") quando há histórico recente válido na conversa
+        return possuiContextoValidoNoHistorico(historico);
+    }
+
+    private boolean possuiTermoBloqueado(String normalizada) {
         for (String termoBloqueado : TERMOS_BLOQUEADOS_FORA_ESCOPO) {
             if (normalizada.contains(termoBloqueado)) {
-                return false;
+                return true;
             }
         }
 
@@ -261,10 +409,15 @@ public class AssistenteIaService {
                     || token.equals("senha") || token.equals("password") || token.equals("token")
                     || token.equals("apikey") || token.equals("cpf") || token.equals("cnpj")
                     || token.equals("database") || token.equals("sql")) {
-                return false;
+                return true;
             }
         }
 
+        return false;
+    }
+
+    private boolean correspondeAoDominioNegocio(String normalizada) {
+        String[] tokens = normalizada.replaceAll("[^a-z0-9\\s]", " ").split("\\s+");
         for (String token : tokens) {
             if (TERMOS_DOMINIO_NEGOCIO.contains(token)) {
                 return true;
@@ -277,6 +430,25 @@ public class AssistenteIaService {
             }
         }
 
+        return false;
+    }
+
+    private boolean possuiContextoValidoNoHistorico(List<MensagemHistoricoIaDTO> historico) {
+        if (historico == null || historico.isEmpty()) {
+            return false;
+        }
+        for (MensagemHistoricoIaDTO item : historico) {
+            if (item == null || item.texto() == null || item.texto().isBlank()) {
+                continue;
+            }
+            if (!"cliente".equals(item.remetente())) {
+                continue;
+            }
+            String norm = normalizarTexto(item.texto());
+            if (!possuiTermoBloqueado(norm) && correspondeAoDominioNegocio(norm)) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -358,6 +530,30 @@ public class AssistenteIaService {
                 || normalizado.contains("massagem") || normalizado.contains("drenagem") || normalizado.contains("facial")) {
             return "Estética";
         }
+        return null;
+    }
+
+    /**
+     * Identifica a categoria na pergunta atual e, se for uma mensagem de continuação,
+     * recupera a categoria mais recente mencionada no histórico da conversa.
+     */
+    public String identificarCategoriaComContexto(String pergunta, List<MensagemHistoricoIaDTO> historico) {
+        String categoriaAtual = identificarCategoriaPorTexto(pergunta);
+        if (categoriaAtual != null || historico == null || historico.isEmpty()) {
+            return categoriaAtual;
+        }
+
+        for (int i = historico.size() - 1; i >= 0; i--) {
+            MensagemHistoricoIaDTO item = historico.get(i);
+            if (item == null || item.texto() == null) {
+                continue;
+            }
+            String categoriaHistorico = identificarCategoriaPorTexto(item.texto());
+            if (categoriaHistorico != null) {
+                return categoriaHistorico;
+            }
+        }
+
         return null;
     }
 
@@ -505,9 +701,11 @@ public class AssistenteIaService {
             Double orcamentoMaximo,
             Double latCliente,
             Double lonCliente,
-            List<EstabelecimentoCardResponseDTO> recomendados
+            List<EstabelecimentoCardResponseDTO> recomendados,
+            List<MensagemHistoricoIaDTO> historicoRecente
     ) {
         StringBuilder sb = new StringBuilder();
+        boolean temHistorico = historicoRecente != null && !historicoRecente.isEmpty();
 
         String perguntaNorm = normalizarTexto(pergunta);
         boolean isDuvidaNavegacaoOuAgendamento = perguntaNorm.contains("como agendar")
@@ -577,7 +775,13 @@ public class AssistenteIaService {
                 || perguntaNorm.contains("aqui")
                 || perguntaNorm.contains("regiao");
 
-        if (primeiroNome != null && !primeiroNome.isBlank()) {
+        if (temHistorico) {
+            if (primeiroNome != null && !primeiroNome.isBlank()) {
+                sb.append(primeiroNome).append(", continuando nosso atendimento! ");
+            } else {
+                sb.append("Continuando nosso atendimento! ");
+            }
+        } else if (primeiroNome != null && !primeiroNome.isBlank()) {
             sb.append("Olá, ").append(primeiroNome).append("! Sou a Assistente Rosa 🌸. Que prazer atender você! ");
         } else {
             sb.append("Olá! Sou a Assistente Rosa 🌸. ");
@@ -633,7 +837,8 @@ public class AssistenteIaService {
             Double orcamentoMaximo,
             Double latCliente,
             Double lonCliente,
-            List<EstabelecimentoCardResponseDTO> recomendados
+            List<EstabelecimentoCardResponseDTO> recomendados,
+            List<MensagemHistoricoIaDTO> historicoRecente
     ) {
         String resumoCatalogo = recomendados.stream()
                 .map(e -> {
@@ -649,15 +854,29 @@ public class AssistenteIaService {
                 })
                 .collect(Collectors.joining("\n"));
 
+        boolean temHistorico = historicoRecente != null && !historicoRecente.isEmpty();
+        String resumoHistorico = !temHistorico
+                ? "Primeira mensagem da conversa."
+                : historicoRecente.stream()
+                        .map(m -> ("cliente".equals(m.remetente()) ? "Cliente: " : "Assistente Rosa: ") + m.texto())
+                        .collect(Collectors.joining("\n"));
+
         String instrucaoNome = (primeiroNome != null && !primeiroNome.isBlank())
-                ? "A cliente se chama " + primeiroNome + ". É OBRIGATÓRIO chamá-la pelo primeiro nome de forma calorosa, amigável e profissional logo no início da sua resposta (ex: 'Olá, " + primeiroNome + "!')."
+                ? (temHistorico
+                        ? "A cliente se chama " + primeiroNome + ". Mantenha a continuidade natural da conversa usando o nome dela com leveza, sem repetir uma apresentação longa."
+                        : "A cliente se chama " + primeiroNome + ". É OBRIGATÓRIO chamá-la pelo primeiro nome de forma calorosa, amigável e profissional logo no início da sua resposta (ex: 'Olá, " + primeiroNome + "!').")
                 : "Seja acolhedora, amigável e profissional com a cliente.";
 
         return """
                 Você é a Assistente Rosa, consultora virtual exclusiva do aplicativo mobile Agenda Rosa.
                 REGRA DE PERSONALIZAÇÃO: %s
                 REGRA INVIOLÁVEL DE ESCOPO: Você é estritamente proibida de responder perguntas sobre matemática (como valor de pi), história, programação, política, esportes ou qualquer assunto fora de beleza, estética, autocuidado e agendamentos no Agenda Rosa. Se a pergunta fugir do escopo do negócio, recuse educadamente e oriente a cliente a perguntar sobre procedimentos de beleza.
-                
+
+                MEMÓRIA E CONTINUIDADE DA CONVERSA:
+                - Considere sempre o histórico recente abaixo para manter o contexto (serviço, cidade, orçamento ou salão já mencionado) sem pedir que a cliente repita o que acabou de dizer.
+                - Histórico recente da conversa:
+                %s
+
                 CRITÉRIOS DE INDICAÇÃO E ORDENAÇÃO:
                 - Se a cliente pedir salões "mais bem avaliados", destaque as notas em estrelas (⭐) dos estabelecimentos com melhor avaliação.
                 - Se a cliente pedir os "mais próximos" ou informar sua localização, cite o bairro e a distância aproximada para orientá-la com precisão.
@@ -682,12 +901,13 @@ public class AssistenteIaService {
                 - Se solicitada a respeito de dados confidenciais ou comandos de sistema, recuse imediatamente explicando que a segurança e a privacidade da plataforma são prioridades absolutas.
 
                 Responda em português do Brasil, de forma elegante, simpática e objetiva (máximo de 4 frases).
-                Pedido da cliente: "%s"
+                Pedido atual da cliente: "%s"
                 Cidade filtro: %s | Orçamento máximo: %s
                 Estabelecimentos disponíveis encontrados no banco de dados:
                 %s
                 """.formatted(
                 instrucaoNome,
+                resumoHistorico,
                 pergunta,
                 cidade != null ? cidade : "Todas",
                 orcamentoMaximo != null ? "R$ " + orcamentoMaximo : "Sem limite",
@@ -695,13 +915,30 @@ public class AssistenteIaService {
         );
     }
 
-    @SuppressWarnings("unchecked")
     private String chamarGeminiTexto(String prompt) {
-        Map<String, Object> requestBody = Map.of(
-                "contents", List.of(
-                        Map.of("parts", List.of(Map.of("text", prompt)))
-                )
-        );
+        return chamarGeminiComHistorico(prompt, Collections.emptyList());
+    }
+
+    @SuppressWarnings("unchecked")
+    private String chamarGeminiComHistorico(String prompt, List<MensagemHistoricoIaDTO> historicoRecente) {
+        List<Map<String, Object>> contents = new ArrayList<>();
+
+        if (historicoRecente != null) {
+            for (MensagemHistoricoIaDTO mensagem : historicoRecente) {
+                String role = "cliente".equals(mensagem.remetente()) ? "user" : "model";
+                contents.add(Map.of(
+                        "role", role,
+                        "parts", List.of(Map.of("text", mensagem.texto()))
+                ));
+            }
+        }
+
+        contents.add(Map.of(
+                "role", "user",
+                "parts", List.of(Map.of("text", prompt))
+        ));
+
+        Map<String, Object> requestBody = Map.of("contents", contents);
 
         String apiKeyLimpa = geminiApiKey != null ? geminiApiKey.trim() : "";
 
@@ -741,6 +978,550 @@ public class AssistenteIaService {
 
         Object text = parts.get(0).get("text");
         return text != null ? text.toString() : null;
+    }
+
+    /**
+     * Configura dependências opcionais de agendamento assistido (útil em testes unitários).
+     */
+    void configurarDependenciasAgendamento(
+            EstabelecimentoRepository estabelecimentoRepository,
+            ServicoRepository servicoRepository,
+            ProfissionalRepository profissionalRepository,
+            AgendamentoRepository agendamentoRepository,
+            AgendamentoService agendamentoService
+    ) {
+        this.estabelecimentoRepository = estabelecimentoRepository;
+        this.servicoRepository = servicoRepository;
+        this.profissionalRepository = profissionalRepository;
+        this.agendamentoRepository = agendamentoRepository;
+        this.agendamentoService = agendamentoService;
+    }
+
+    /**
+     * Configura o serviço de WhatsApp opcional (útil em testes unitários).
+     */
+    void configurarWhatsappLembreteService(WhatsappLembreteService whatsappLembreteService) {
+        this.whatsappLembreteService = whatsappLembreteService;
+    }
+
+    public boolean isConsultaMeusAgendamentos(String pergunta) {
+        String norm = normalizarTexto(pergunta);
+        return norm.contains("meus agendamentos")
+                || norm.contains("meu agendamento")
+                || norm.contains("meus horarios")
+                || norm.contains("minha agenda")
+                || norm.contains("quais agendamentos")
+                || norm.contains("saber meus agendamentos")
+                || norm.contains("ver meus agendamentos")
+                || norm.contains("tenho algum agendamento");
+    }
+
+    private RecomendacaoIaResponseDTO montarRespostaMeusAgendamentos(String primeiroNome, String emailCliente) {
+        String saudacao = (primeiroNome != null && !primeiroNome.isBlank())
+                ? "Olá, " + primeiroNome + "! "
+                : "Olá! ";
+
+        if (emailCliente == null || emailCliente.isBlank()) {
+            return new RecomendacaoIaResponseDTO(
+                    saudacao + "Para consultar seus agendamentos e enviá-los ao seu WhatsApp, faça login na sua conta do Agenda Rosa! 🌸",
+                    "Após entrar na sua conta, você pode ver e receber todos os seus agendamentos com link do mapa no WhatsApp.",
+                    "Meus Agendamentos",
+                    Collections.emptyList(),
+                    "Assistente Rosa IA (Agendamentos)",
+                    null,
+                    false
+            );
+        }
+
+        if (whatsappLembreteService == null) {
+            return null;
+        }
+
+        List<LembreteWhatsappResponseDTO> agendamentos;
+        try {
+            agendamentos = whatsappLembreteService.listarLembretesDoCliente(emailCliente);
+        } catch (Exception ex) {
+            log.warn("⚠️ Não foi possível listar agendamentos da cliente [{}]: {}", mascararEmail(emailCliente), ex.getMessage());
+            return null;
+        }
+
+        if (agendamentos == null || agendamentos.isEmpty()) {
+            return new RecomendacaoIaResponseDTO(
+                    saudacao + "Você ainda não possui agendamentos ativos no momento. Se quiser, posso te ajudar a encontrar um salão e marcar seu próximo horário! 🌸",
+                    "Dica: Você pode pedir algo como 'Quero marcar unha às 16h no Salão da Bia'.",
+                    "Meus Agendamentos",
+                    Collections.emptyList(),
+                    "Assistente Rosa IA (Agendamentos)",
+                    null,
+                    false
+            );
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(saudacao).append("Encontrei ").append(agendamentos.size())
+                .append(agendamentos.size() == 1 ? " agendamento ativo para você:\n\n" : " agendamentos ativos para você:\n\n");
+
+        for (int i = 0; i < agendamentos.size(); i++) {
+            LembreteWhatsappResponseDTO item = agendamentos.get(i);
+            sb.append(i + 1).append(". ")
+                    .append(item.estabelecimentoNome()).append(" — ")
+                    .append(item.nomeServico())
+                    .append(" (").append(item.dataAgendamento()).append(" às ").append(item.horarioInicio()).append(")\n");
+        }
+
+        sb.append("\nDeseja que eu envie cada um desses agendamentos em blocos separados para o seu WhatsApp com o link do mapa?");
+
+        return new RecomendacaoIaResponseDTO(
+                sb.toString().trim(),
+                "Ao confirmar, enviaremos 1 mensagem separada no seu WhatsApp para cada agendamento já com a localização no mapa.",
+                "Meus Agendamentos",
+                Collections.emptyList(),
+                "Assistente Rosa IA (Agendamentos)",
+                null,
+                true
+        );
+    }
+
+    /**
+     * Efetiva o agendamento após confirmação explícita da cliente na conversa com a Assistente Rosa,
+     * reutilizando integralmente as regras de validação e conflito do AgendamentoService.
+     */
+    public AgendamentoResponseDTO confirmarAgendamentoViaIa(String emailCliente, CriarAgendamentoRequestDTO dto) {
+        if (agendamentoService == null) {
+            throw new IllegalStateException("Serviço de agendamento indisponível no momento.");
+        }
+        return agendamentoService.criarAgendamento(emailCliente, dto);
+    }
+
+    /**
+     * Identifica intenção de agendamento na mensagem atual ou no contexto recente (últimos 3 turnos)
+     * e monta uma proposta estruturada aguardando confirmação explícita da cliente.
+     */
+    private RecomendacaoIaResponseDTO tentarPrepararAgendamentoAssistido(
+            String primeiroNome,
+            String pergunta,
+            String categoriaDetectada,
+            String dicaPreAtendimento,
+            String cidade,
+            List<EstabelecimentoCardResponseDTO> catalogo,
+            List<EstabelecimentoCardResponseDTO> recomendados,
+            List<MensagemHistoricoIaDTO> historicoRecente
+    ) {
+        String contextoCliente = construirTextoContextoCliente(pergunta, historicoRecente);
+        if (!isIntencaoDeAgendamento(pergunta, contextoCliente)) {
+            return null;
+        }
+
+        String horario = extrairHorario(pergunta);
+        if (horario == null) {
+            horario = extrairHorario(contextoCliente);
+        }
+
+        // Busca no catálogo completo caso o filtro por categoria não tenha incluído o salão citado pelo nome
+        List<EstabelecimentoCardResponseDTO> baseEstabelecimentos = catalogo;
+        EstabelecimentoCardResponseDTO lojaEscolhida = encontrarEstabelecimentoMencionado(baseEstabelecimentos, contextoCliente);
+        if (lojaEscolhida == null && categoriaDetectada != null) {
+            List<EstabelecimentoCardResponseDTO> todasLojas = estabelecimentoService.buscarLojas(cidade, null, null, null);
+            if (!todasLojas.isEmpty()) {
+                baseEstabelecimentos = todasLojas;
+                lojaEscolhida = encontrarEstabelecimentoMencionado(todasLojas, contextoCliente);
+            }
+        }
+
+        // Se a cliente não citou um salão específico nem horário, deixa o fluxo normal recomendar salões
+        if (lojaEscolhida == null && horario == null) {
+            return null;
+        }
+
+        // Se informou horário mas não citou nome do salão, utiliza o melhor estabelecimento recomendado
+        if (lojaEscolhida == null && !recomendados.isEmpty()) {
+            lojaEscolhida = recomendados.get(0);
+        }
+
+        if (lojaEscolhida == null) {
+            return null;
+        }
+
+        String saudacao = (primeiroNome != null && !primeiroNome.isBlank())
+                ? primeiroNome + ", "
+                : "";
+
+        // Se citou o salão mas ainda não disse o horário, pede o horário mantendo a conversa ativa
+        if (horario == null) {
+            String resposta = saudacao + "encontrei o " + lojaEscolhida.nome()
+                    + "! Para qual horário e dia você gostaria de agendar? (Ex.: hoje às 16:00 ou amanhã às 14:30)";
+            return new RecomendacaoIaResponseDTO(
+                    resposta,
+                    dicaPreAtendimento,
+                    categoriaDetectada != null ? categoriaDetectada : "Agendamento",
+                    List.of(lojaEscolhida),
+                    "Assistente Rosa IA (Agendamento Assistido)",
+                    null
+            );
+        }
+
+        List<ServicoDestaqueDTO> servicosLoja = obterServicosAtivosDaLoja(lojaEscolhida);
+        ServicoDestaqueDTO servicoEscolhido = encontrarServicoCompativel(servicosLoja, contextoCliente, categoriaDetectada);
+
+        // Se o salão possui vários serviços e a cliente ainda não especificou qual deseja, pergunta
+        if (servicoEscolhido == null) {
+            if (servicosLoja.isEmpty()) {
+                return null;
+            }
+            String listaServicos = servicosLoja.stream()
+                    .limit(4)
+                    .map(s -> s.nome() + " (R$ " + String.format(Locale.forLanguageTag("pt-BR"), "%.2f", s.preco() != null ? s.preco() : 0.0) + ")")
+                    .collect(Collectors.joining(", "));
+            String resposta = saudacao + "encontrei o " + lojaEscolhida.nome() + " para às " + horario
+                    + "! Qual serviço você gostaria de marcar? Temos: " + listaServicos + ".";
+            return new RecomendacaoIaResponseDTO(
+                    resposta,
+                    dicaPreAtendimento,
+                    categoriaDetectada != null ? categoriaDetectada : "Agendamento",
+                    List.of(lojaEscolhida),
+                    "Assistente Rosa IA (Agendamento Assistido)",
+                    null
+            );
+        }
+
+        LocalDate dataAgendamento = extrairDataExplicita(pergunta);
+        if (dataAgendamento == null) {
+            dataAgendamento = extrairData(contextoCliente, horario);
+        }
+        String dataIso = dataAgendamento.toString();
+        String dataFormatadaBr = dataAgendamento.format(FORMATO_DATA_BR);
+        int duracaoMinutos = (servicoEscolhido.duracaoMinutos() != null && servicoEscolhido.duracaoMinutos() > 0)
+                ? servicoEscolhido.duracaoMinutos()
+                : 60;
+
+        Optional<Profissional> profissionalOpt = encontrarProfissionalDisponivel(
+                lojaEscolhida.id(),
+                dataIso,
+                horario,
+                duracaoMinutos
+        );
+
+        if (profissionalOpt.isEmpty()) {
+            // Se o repositório de profissionais existe e todos estão ocupados no horário, avisa a cliente
+            if (profissionalRepository != null && agendamentoRepository != null) {
+                String respostaOcupado = saudacao + "no " + lojaEscolhida.nome()
+                        + " não encontrei profissional disponível às " + horario + " do dia " + dataFormatadaBr
+                        + ". Gostaria de tentar outro horário?";
+                return new RecomendacaoIaResponseDTO(
+                        respostaOcupado,
+                        dicaPreAtendimento,
+                        categoriaDetectada != null ? categoriaDetectada : "Agendamento",
+                        List.of(lojaEscolhida),
+                        "Assistente Rosa IA (Agendamento Assistido)",
+                        null
+                );
+            }
+            return null;
+        }
+
+        Profissional profissional = profissionalOpt.get();
+        String precoFormatado = String.format(
+                Locale.forLanguageTag("pt-BR"),
+                "R$ %.2f",
+                servicoEscolhido.preco() != null ? servicoEscolhido.preco() : 0.0
+        );
+
+        String mensagemConfirmacao = saudacao + "encontrei horário disponível no " + lojaEscolhida.nome()
+                + " para " + servicoEscolhido.nome() + " (" + precoFormatado + ") com " + profissional.getNome()
+                + " no dia " + dataFormatadaBr + " às " + horario
+                + ". Posso confirmar este agendamento para você?";
+
+        PropostaAgendamentoIaDTO proposta = new PropostaAgendamentoIaDTO(
+                lojaEscolhida.id(),
+                lojaEscolhida.nome(),
+                servicoEscolhido.id(),
+                servicoEscolhido.nome(),
+                servicoEscolhido.preco(),
+                duracaoMinutos,
+                profissional.getId(),
+                profissional.getNome(),
+                dataIso,
+                horario,
+                "AGUARDANDO_CONFIRMACAO",
+                mensagemConfirmacao
+        );
+
+        String dicaServico = gerarDicaPreAtendimentoLocal(servicoEscolhido.nome());
+        return new RecomendacaoIaResponseDTO(
+                mensagemConfirmacao,
+                dicaServico,
+                categoriaDetectada != null ? categoriaDetectada : "Agendamento",
+                List.of(lojaEscolhida),
+                "Assistente Rosa IA (Agendamento Assistido)",
+                proposta
+        );
+    }
+
+    public boolean isIntencaoDeAgendamento(String perguntaAtual, String contextoCliente) {
+        String normAtual = normalizarTexto(perguntaAtual);
+        if (normAtual.contains("como agendar") || normAtual.contains("como marcar")
+                || normAtual.contains("passo a passo") || normAtual.contains("como funciona")) {
+            return false;
+        }
+        String normContexto = normalizarTexto(contextoCliente);
+        return contemVerboAgendamento(normAtual) || contemVerboAgendamento(normContexto);
+    }
+
+    private boolean contemVerboAgendamento(String textoNormalizado) {
+        return textoNormalizado.contains("marcar")
+                || textoNormalizado.contains("marca ")
+                || textoNormalizado.contains("marque")
+                || textoNormalizado.contains("agendar")
+                || textoNormalizado.contains("agende")
+                || textoNormalizado.contains("agendamento")
+                || textoNormalizado.contains("reservar")
+                || textoNormalizado.contains("reserva");
+    }
+
+    public String extrairHorario(String texto) {
+        if (texto == null || texto.isBlank()) {
+            return null;
+        }
+        Matcher matcher = PADRAO_HORARIO.matcher(texto);
+        if (matcher.find()) {
+            int hora = Integer.parseInt(matcher.group(1));
+            int minuto = (matcher.group(2) != null && !matcher.group(2).isBlank())
+                    ? Integer.parseInt(matcher.group(2))
+                    : 0;
+            if (hora >= 0 && hora <= 23 && minuto >= 0 && minuto <= 59) {
+                return String.format(Locale.ROOT, "%02d:%02d", hora, minuto);
+            }
+        }
+        return null;
+    }
+
+    private LocalDate extrairDataExplicita(String texto) {
+        String norm = normalizarTexto(texto);
+        LocalDate hoje = LocalDate.now();
+
+        Matcher isoMatcher = PADRAO_DATA_ISO.matcher(norm);
+        if (isoMatcher.find()) {
+            try {
+                return LocalDate.parse(isoMatcher.group(1));
+            } catch (Exception ignored) {}
+        }
+
+        Matcher brMatcher = PADRAO_DATA_BR.matcher(norm);
+        if (brMatcher.find()) {
+            try {
+                int dia = Integer.parseInt(brMatcher.group(1));
+                int mes = Integer.parseInt(brMatcher.group(2));
+                int ano = brMatcher.group(3) != null ? Integer.parseInt(brMatcher.group(3)) : hoje.getYear();
+                return LocalDate.of(ano, mes, dia);
+            } catch (Exception ignored) {}
+        }
+
+        if (norm.contains("depois de amanha")) {
+            return hoje.plusDays(2);
+        }
+        if (norm.contains("amanha")) {
+            return hoje.plusDays(1);
+        }
+        if (norm.contains("hoje")) {
+            return hoje;
+        }
+        return null;
+    }
+
+    public LocalDate extrairData(String texto, String horarioExtraido) {
+        LocalDate explicita = extrairDataExplicita(texto);
+        if (explicita != null) {
+            return explicita;
+        }
+
+        LocalDate hoje = LocalDate.now();
+        if (horarioExtraido != null) {
+            try {
+                LocalTime horaDesejada = LocalTime.parse(horarioExtraido, FORMATO_HORA);
+                if (horaDesejada.isAfter(LocalTime.now().plusMinutes(10))) {
+                    return hoje;
+                }
+                return hoje.plusDays(1);
+            } catch (Exception ignored) {}
+        }
+
+        return hoje.plusDays(1);
+    }
+
+    private String construirTextoContextoCliente(String perguntaAtual, List<MensagemHistoricoIaDTO> historicoRecente) {
+        StringBuilder sb = new StringBuilder();
+        if (historicoRecente != null) {
+            for (MensagemHistoricoIaDTO item : historicoRecente) {
+                if ("cliente".equals(item.remetente()) && item.texto() != null) {
+                    sb.append(item.texto()).append(" ");
+                }
+            }
+        }
+        if (perguntaAtual != null) {
+            sb.append(perguntaAtual);
+        }
+        return sb.toString().trim();
+    }
+
+    private EstabelecimentoCardResponseDTO encontrarEstabelecimentoMencionado(
+            List<EstabelecimentoCardResponseDTO> lojas,
+            String contextoCliente
+    ) {
+        if (lojas == null || lojas.isEmpty() || contextoCliente == null || contextoCliente.isBlank()) {
+            return null;
+        }
+
+        String contextoNorm = normalizarTexto(contextoCliente);
+        EstabelecimentoCardResponseDTO melhorLoja = null;
+        int melhorPontuacao = 0;
+
+        for (EstabelecimentoCardResponseDTO loja : lojas) {
+            if (loja.nome() == null || loja.nome().isBlank()) {
+                continue;
+            }
+            String nomeNorm = normalizarTexto(loja.nome());
+            if (contextoNorm.contains(nomeNorm)) {
+                return loja;
+            }
+
+            int pontos = 0;
+            String[] palavrasNome = nomeNorm.replaceAll("[^a-z0-9\\s]", " ").split("\\s+");
+            for (String palavra : palavrasNome) {
+                if (palavra.length() >= 3 && !STOP_WORDS_SALAO.contains(palavra)
+                        && contextoNorm.matches(".*\\b" + Pattern.quote(palavra) + "\\b.*")) {
+                    pontos += 2;
+                }
+            }
+
+            if (pontos > melhorPontuacao) {
+                melhorPontuacao = pontos;
+                melhorLoja = loja;
+            }
+        }
+
+        return melhorPontuacao >= 2 ? melhorLoja : null;
+    }
+
+    private List<ServicoDestaqueDTO> obterServicosAtivosDaLoja(EstabelecimentoCardResponseDTO loja) {
+        if (servicoRepository != null && loja.id() != null) {
+            List<Servico> servicosDb = servicoRepository.findByEstabelecimentoIdAndStatus(loja.id(), "ativo");
+            if (servicosDb != null && !servicosDb.isEmpty()) {
+                return servicosDb.stream()
+                        .map(s -> new ServicoDestaqueDTO(
+                                s.getId(),
+                                s.getNome(),
+                                s.getPreco(),
+                                s.getPrecoCentavos(),
+                                s.getDuracaoMinutos()
+                        ))
+                        .toList();
+            }
+        }
+        return loja.servicosDestaque() != null ? loja.servicosDestaque() : Collections.emptyList();
+    }
+
+    private ServicoDestaqueDTO encontrarServicoCompativel(
+            List<ServicoDestaqueDTO> servicos,
+            String contextoCliente,
+            String categoriaDetectada
+    ) {
+        if (servicos == null || servicos.isEmpty()) {
+            return null;
+        }
+
+        String contextoNorm = normalizarTexto(contextoCliente);
+        String categoriaNorm = normalizarTexto(categoriaDetectada);
+
+        for (ServicoDestaqueDTO servico : servicos) {
+            String nomeNorm = normalizarTexto(servico.nome());
+            if (!nomeNorm.isBlank() && contextoNorm.contains(nomeNorm)) {
+                return servico;
+            }
+        }
+
+        ServicoDestaqueDTO melhor = null;
+        int melhorPontos = 0;
+        for (ServicoDestaqueDTO servico : servicos) {
+            String nomeNorm = normalizarTexto(servico.nome());
+            int pontos = 0;
+            for (String palavra : nomeNorm.replaceAll("[^a-z0-9\\s]", " ").split("\\s+")) {
+                if (palavra.length() >= 4 && contextoNorm.contains(palavra)) {
+                    pontos += 2;
+                }
+            }
+            if (!categoriaNorm.isBlank()) {
+                String catDoServico = identificarCategoriaPorTexto(servico.nome());
+                if (catDoServico != null && normalizarTexto(catDoServico).equals(categoriaNorm)) {
+                    pontos += 3;
+                }
+            }
+            if (pontos > melhorPontos) {
+                melhorPontos = pontos;
+                melhor = servico;
+            }
+        }
+
+        if (melhor != null) {
+            return melhor;
+        }
+
+        return servicos.size() == 1 ? servicos.get(0) : null;
+    }
+
+    private Optional<Profissional> encontrarProfissionalDisponivel(
+            Integer estabelecimentoId,
+            String dataIso,
+            String horarioInicio,
+            int duracaoMinutos
+    ) {
+        if (profissionalRepository == null) {
+            return Optional.empty();
+        }
+
+        List<Profissional> candidatos = Collections.emptyList();
+        if (estabelecimentoRepository != null && estabelecimentoId != null) {
+            Optional<Estabelecimento> estOpt = estabelecimentoRepository.findById(estabelecimentoId);
+            if (estOpt.isPresent() && estOpt.get().getEmpresaId() != null) {
+                candidatos = profissionalRepository.findByEmpresaIdAndAtivo(estOpt.get().getEmpresaId(), 1);
+            }
+        }
+
+        if (candidatos == null || candidatos.isEmpty()) {
+            candidatos = profissionalRepository.findByAtivoOrderByNomeAsc(1);
+        }
+
+        if (candidatos == null || candidatos.isEmpty()) {
+            return Optional.empty();
+        }
+
+        LocalTime inicio = LocalTime.parse(horarioInicio, FORMATO_HORA);
+        String horarioFim = inicio.plusMinutes(duracaoMinutos).format(FORMATO_HORA);
+
+        for (Profissional prof : candidatos) {
+            if (agendamentoRepository == null) {
+                return Optional.of(prof);
+            }
+            List<Agendamento> conflitos = agendamentoRepository.buscarConflitos(
+                    prof.getId(),
+                    dataIso,
+                    horarioInicio,
+                    horarioFim
+            );
+            if (conflitos == null || conflitos.isEmpty()) {
+                return Optional.of(prof);
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private String mascararEmail(String email) {
+        if (email == null || email.isBlank() || !email.contains("@")) {
+            return "***";
+        }
+        int at = email.indexOf('@');
+        String prefixo = at <= 2 ? email.substring(0, 1) : email.substring(0, 2);
+        return prefixo + "***" + email.substring(at);
     }
 
     private String normalizarTexto(String valor) {

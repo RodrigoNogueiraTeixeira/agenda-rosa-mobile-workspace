@@ -1,5 +1,8 @@
 import { request } from './api';
 import { estabelecimentoService } from './estabelecimento-service';
+import { whatsappService } from './whatsapp-service';
+
+export const LIMITE_MENSAGENS_MEMORIA = 6; // 3 últimos turnos completos (3 cliente + 3 Rosa)
 
 export const MENSAGEM_FORA_DO_ESCOPO_NEGOCIO =
   'Olá! Sou a Assistente Rosa 🌸, consultora virtual exclusiva do Agenda Rosa. ' +
@@ -64,21 +67,40 @@ export function extrairPrimeiroNome(nomeCompleto = '') {
 }
 
 /**
- * Verifica se a pergunta feita pelo cliente pertence estritamente ao negócio do Agenda Rosa.
- * Bloqueia perguntas aleatórias (como "qual o valor de pi", política, futebol, programação, etc.).
+ * Filtra, higieniza e limita o histórico às últimas mensagens recentes da conversa
+ * (padrão: 6 mensagens = 3 últimos turnos completos entre cliente e Rosa).
  */
-export function isPerguntaDentroDoEscopoNegocio(pergunta = '') {
-  const normalizada = normalizarTexto(pergunta);
-  if (!normalizada) return false;
+export function prepararHistoricoRecente(historico = [], limite = LIMITE_MENSAGENS_MEMORIA) {
+  if (!Array.isArray(historico) || historico.length === 0) {
+    return [];
+  }
 
+  const validas = historico
+    .filter((item) => item && typeof item.texto === 'string' && item.texto.trim().length > 0)
+    .map((item) => {
+      const remNorm = normalizarTexto(item.remetente);
+      const remetente =
+        remNorm === 'cliente' || remNorm === 'user' || remNorm === 'usuario'
+          ? 'cliente'
+          : 'rosa';
+      return {
+        remetente,
+        texto: item.texto.trim().slice(0, 1000),
+      };
+    });
+
+  return validas.slice(-limite);
+}
+
+function possuiTermoBloqueado(normalizada = '') {
   for (const bloqueado of TERMOS_BLOQUEADOS) {
     if (normalizada.includes(bloqueado)) {
-      return false;
+      return true;
     }
   }
 
   const tokens = normalizada.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
-  if (
+  return (
     tokens.includes('pi') ||
     tokens.includes('matematica') ||
     tokens.includes('geografia') ||
@@ -92,13 +114,39 @@ export function isPerguntaDentroDoEscopoNegocio(pergunta = '') {
     tokens.includes('cnpj') ||
     tokens.includes('database') ||
     tokens.includes('sql')
-  ) {
-    return false;
-  }
+  );
+}
 
+function correspondeAoDominioNegocio(normalizada = '') {
+  const tokens = normalizada.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
   return TERMOS_DOMINIO_NEGOCIO.some(
     (termo) => tokens.includes(termo) || (termo.length >= 4 && normalizada.includes(termo))
   );
+}
+
+/**
+ * Verifica se a pergunta feita pelo cliente pertence estritamente ao negócio do Agenda Rosa.
+ * Bloqueia perguntas aleatórias (como "qual o valor de pi", política, futebol, programação, etc.),
+ * mas aceita continuações contextuais quando há histórico recente válido da conversa.
+ */
+export function isPerguntaDentroDoEscopoNegocio(pergunta = '', historico = []) {
+  const normalizada = normalizarTexto(pergunta);
+  if (!normalizada) return false;
+
+  if (possuiTermoBloqueado(normalizada)) {
+    return false;
+  }
+
+  if (correspondeAoDominioNegocio(normalizada)) {
+    return true;
+  }
+
+  const historicoRecente = prepararHistoricoRecente(historico);
+  return historicoRecente.some((item) => {
+    if (item.remetente !== 'cliente') return false;
+    const norm = normalizarTexto(item.texto);
+    return !possuiTermoBloqueado(norm) && correspondeAoDominioNegocio(norm);
+  });
 }
 
 /**
@@ -126,9 +174,62 @@ export function obterDicaPreAtendimentoPorServico(nomeServico = '') {
   return 'Recomendamos chegar com 5 a 10 minutos de antecedência para realizar seu check-in com tranquilidade e aproveitar toda a experiência.';
 }
 
+/**
+ * Identifica se a resposta da cliente confirma uma proposta de agendamento pendente.
+ */
+export function isConfirmacaoAgendamento(texto = '') {
+  const norm = normalizarTexto(texto);
+  if (!norm || possuiTermoBloqueado(norm)) return false;
+
+  const respostasConfirmacao = [
+    'sim',
+    's',
+    'ok',
+    'claro',
+    'confirmo',
+    'confirmar',
+    'pode marcar',
+    'pode confirmar',
+    'pode sim',
+    'quero sim',
+    'fechado',
+    'bora',
+    'com certeza',
+    'marca sim',
+    'agendar sim',
+  ];
+
+  return respostasConfirmacao.some(
+    (frase) => norm === frase || norm.startsWith(`${frase} `) || norm.startsWith(`${frase}!`) || norm.startsWith(`${frase},`)
+  );
+}
+
+/**
+ * Identifica se a resposta da cliente cancela ou recusa a proposta de agendamento pendente.
+ */
+export function isCancelamentoProposta(texto = '') {
+  const norm = normalizarTexto(texto);
+  if (!norm) return false;
+
+  const respostasCancelamento = [
+    'nao',
+    'cancela',
+    'cancelar',
+    'nao quero',
+    'deixa pra la',
+    'deixa',
+    'desisto',
+  ];
+
+  return respostasCancelamento.some(
+    (frase) => norm === frase || norm.startsWith(`${frase} `) || norm.startsWith(`${frase}!`) || norm.startsWith(`${frase},`)
+  );
+}
+
 export const iaService = {
   /**
-   * Consulta a Assistente Rosa (IA) tratando o cliente pelo nome próprio
+   * Consulta a Assistente Rosa (IA) tratando o cliente pelo nome próprio,
+   * enviando o histórico recente da conversa (últimos 3 turnos) para preservar o contexto
    * e aplicando bloqueio estrito para perguntas fora do escopo do negócio.
    */
   async consultarAssistente({
@@ -138,10 +239,12 @@ export const iaService = {
     nomeCliente = null,
     latitude = null,
     longitude = null,
+    historico = [],
   }) {
     const primeiroNome = extrairPrimeiroNome(nomeCliente);
+    const historicoRecente = prepararHistoricoRecente(historico);
 
-    if (!isPerguntaDentroDoEscopoNegocio(pergunta)) {
+    if (!isPerguntaDentroDoEscopoNegocio(pergunta, historicoRecente)) {
       const saudacao = primeiroNome ? `Olá, ${primeiroNome}! ` : 'Olá! ';
       return {
         respostaAssistente:
@@ -168,6 +271,7 @@ export const iaService = {
           nomeCliente: primeiroNome,
           latitudeCliente: latitude != null ? Number(latitude) : null,
           longitudeCliente: longitude != null ? Number(longitude) : null,
+          historico: historicoRecente,
         }),
       });
     } catch (error) {
@@ -175,8 +279,17 @@ export const iaService = {
         .buscarEstabelecimentos({ cidade: cidade || '' })
         .catch(() => []);
 
-      const dica = obterDicaPreAtendimentoPorServico(pergunta);
-      const saudacao = primeiroNome
+      const textoContextoDica = [
+        pergunta,
+        ...historicoRecente.slice().reverse().map((m) => m.texto),
+      ].join(' ');
+      const dica = obterDicaPreAtendimentoPorServico(textoContextoDica);
+      const temHistorico = historicoRecente.length > 0;
+      const saudacao = temHistorico
+        ? primeiroNome
+          ? `${primeiroNome}, continuando nosso atendimento! `
+          : 'Continuando nosso atendimento! '
+        : primeiroNome
         ? `Olá, ${primeiroNome}! Sou a Assistente Rosa 🌸. `
         : 'Olá! Sou a Assistente Rosa 🌸. ';
 
@@ -248,7 +361,35 @@ export const iaService = {
           : 'Recomendação Personalizada',
         estabelecimentosRecomendados: lojas.slice(0, 4),
         motorUtilizado: 'Assistente Rosa IA',
+        propostaAgendamento: null,
       };
     }
+  },
+
+  /**
+   * Efetiva o agendamento após confirmação explícita da cliente no chat da Assistente Rosa.
+   */
+  async confirmarAgendamentoAssistido(proposta) {
+    if (!proposta || !proposta.servicoId || !proposta.profissionalId || !proposta.data || !proposta.horarioInicio) {
+      throw new Error('Dados incompletos para confirmar o agendamento.');
+    }
+
+    return await request('/estabelecimentos/ia/confirmar-agendamento', {
+      method: 'POST',
+      body: JSON.stringify({
+        servicoId: Number(proposta.servicoId),
+        profissionalId: Number(proposta.profissionalId),
+        data: String(proposta.data).trim(),
+        horarioInicio: String(proposta.horarioInicio).trim(),
+        observacoes: 'Agendado via Assistente Rosa IA',
+      }),
+    });
+  },
+
+  /**
+   * Envia todos os agendamentos ativos da cliente em blocos separados no WhatsApp com link do mapa.
+   */
+  async enviarMeusAgendamentosWhatsapp(email = '') {
+    return await whatsappService.enviarMeusAgendamentosWhatsapp(email);
   },
 };

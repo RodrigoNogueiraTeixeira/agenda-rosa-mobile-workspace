@@ -1,8 +1,13 @@
 import React from 'react';
 import { Alert, Linking } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import ModalCheckoutPix from '../src/components/modal-checkout-pix';
 import { pagamentoService } from '../src/services/pagamento-service';
+
+jest.mock('expo-clipboard', () => ({
+  setStringAsync: jest.fn().mockResolvedValue(true),
+}));
 
 jest.mock('@expo/vector-icons', () => ({
   Feather: 'Feather',
@@ -89,6 +94,9 @@ describe('Checkout Pix do Mercado Pago (SCRUM-32)', () => {
 
     // Copia o código Pix
     await fireEvent.press(screen.getByText('Copiar'));
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(
+      '00020126580014br.gov.bcb.pix.copiaecola'
+    );
     expect(Alert.alert).toHaveBeenCalledWith(
       'Código Pix Copiado!',
       expect.stringContaining('Mercado Pago foi copiado')
@@ -101,5 +109,33 @@ describe('Checkout Pix do Mercado Pago (SCRUM-32)', () => {
       expect.stringContaining('Studio Bela Vista'),
       expect.any(Array)
     );
+  });
+
+  it('exibe o erro real da API quando falha ao gerar o Pix em vez de mostrar um código falso', async () => {
+    pagamentoService.gerarPix.mockRejectedValueOnce(
+      new Error('O Mercado Pago bloqueou esta cobrança Pix pelo antifraude (rejected_high_risk).')
+    );
+
+    await render(
+      <ModalCheckoutPix
+        visible
+        agendamentoId={12}
+        nomeEstabelecimento="Salão Teste Pix"
+        resumoServicos="Serviço Teste Pix 1 Real"
+        valorTotal={1.0}
+        onClose={jest.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'O Mercado Pago bloqueou esta cobrança Pix pelo antifraude (rejected_high_risk).'
+        )
+      ).toBeTruthy();
+    });
+
+    expect(screen.queryByText('Copiar')).toBeNull();
+    expect(screen.getByText('Tentar novamente')).toBeTruthy();
   });
 });

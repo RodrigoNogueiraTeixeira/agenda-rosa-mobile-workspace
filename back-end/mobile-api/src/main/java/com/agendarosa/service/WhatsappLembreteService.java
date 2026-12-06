@@ -44,6 +44,7 @@ public class WhatsappLembreteService {
 
     public static final String TIPO_VESPERA_1_DIA = "VESPERA_1_DIA";
     public static final String TIPO_PRE_ATENDIMENTO_1H30 = "PRE_ATENDIMENTO_1H30";
+    public static final String TIPO_RESUMO_AGENDAMENTO = "RESUMO_AGENDAMENTO";
 
     private static final Logger log = LoggerFactory.getLogger(WhatsappLembreteService.class);
     private static final String WHATSAPP_CLOUD_API_URL = "https://graph.facebook.com/v21.0";
@@ -261,6 +262,37 @@ public class WhatsappLembreteService {
     }
 
     /**
+     * Envia todos os agendamentos ativos do cliente autenticado em blocos de texto separados
+     * para o WhatsApp (1 mensagem individual por agendamento, já com o link do mapa).
+     * Em produção com Meta WhatsApp Cloud API configurada, envia silenciosamente em segundo plano.
+     */
+    @Transactional(readOnly = true)
+    public List<LembreteWhatsappResponseDTO> enviarBlocosAgendamentosCliente(String emailCliente) {
+        Cliente cliente = clienteRepository.findByEmail(emailCliente)
+                .orElseThrow(() -> new IllegalArgumentException("Cliente não encontrado com o e-mail: " + emailCliente));
+
+        List<Agendamento> ativos = agendamentoRepository.findByClienteIdOrderByDataDescHorarioDesc(cliente.getId())
+                .stream()
+                .filter(a -> a.getCanceladoEm() == null
+                        && a.getStatus() != null
+                        && !a.getStatus().equalsIgnoreCase("cancelado")
+                        && !a.getStatus().equalsIgnoreCase("recusado"))
+                .limit(5)
+                .toList();
+
+        List<LembreteWhatsappResponseDTO> enviados = new ArrayList<>();
+        int total = ativos.size();
+        for (int i = 0; i < total; i++) {
+            Agendamento agendamento = ativos.get(i);
+            String telefoneRealE164 = formatarTelefoneParaE164(agendamento.getTelefoneCliente());
+            LembreteWhatsappResponseDTO preview = construirPreviewBlocoResumo(agendamento, i + 1, total);
+            enviados.add(despacharMensagemWhatsapp(preview, telefoneRealE164));
+        }
+
+        return enviados;
+    }
+
+    /**
      * Monta e despacha a mensagem via Meta WhatsApp Cloud API ou registra no log com link oficial wa.me.
      */
     public LembreteWhatsappResponseDTO enviarLembreteWhatsapp(
@@ -268,13 +300,20 @@ public class WhatsappLembreteService {
             long minutosRestantes,
             String tipoLembrete
     ) {
+        String telefoneRealE164 = formatarTelefoneParaE164(agendamento.getTelefoneCliente());
         LembreteWhatsappResponseDTO preview = construirPreviewLembrete(agendamento, minutosRestantes, tipoLembrete);
-        String telefoneFormatado = formatarTelefoneParaE164(preview.telefoneCliente());
+        return despacharMensagemWhatsapp(preview, telefoneRealE164);
+    }
+
+    private LembreteWhatsappResponseDTO despacharMensagemWhatsapp(LembreteWhatsappResponseDTO preview, String telefoneRealE164) {
+        String tipoLembrete = preview.tipoLembrete();
+        String telefoneFormatado = telefoneRealE164 != null ? telefoneRealE164 : "";
+        String telefoneMascarado = mascararTelefone(telefoneFormatado);
 
         if (whatsappAccessToken == null || whatsappAccessToken.isBlank()
                 || whatsappPhoneNumberId == null || whatsappPhoneNumberId.isBlank()) {
-            log.info("📲 [WhatsApp {} - Modo Seguro] Agendamento #{}: Lembrete para {} ({}). Link: {}",
-                    tipoLembrete, preview.agendamentoId(), preview.nomeCliente(), telefoneFormatado, preview.whatsappUrl());
+            log.info("📲 [WhatsApp {} - Modo Seguro] Agendamento #{}: Lembrete preparado para destino {}.",
+                    tipoLembrete, preview.agendamentoId(), telefoneMascarado);
             return preview;
         }
 
@@ -298,13 +337,13 @@ public class WhatsappLembreteService {
                     .retrieve()
                     .toBodilessEntity();
 
-            log.info("✅ [WhatsApp Cloud API] Lembrete ({}) enviado com sucesso para {} ({}) - Agendamento #{}",
-                    tipoLembrete, preview.nomeCliente(), telefoneFormatado, preview.agendamentoId());
+            log.info("✅ [WhatsApp Cloud API] Lembrete ({}) enviado com sucesso para {} - Agendamento #{}",
+                    tipoLembrete, telefoneMascarado, preview.agendamentoId());
 
             return new LembreteWhatsappResponseDTO(
                     preview.agendamentoId(),
                     preview.nomeCliente(),
-                    telefoneFormatado,
+                    telefoneMascarado,
                     preview.estabelecimentoNome(),
                     preview.enderecoEstabelecimento(),
                     preview.linkGps(),
@@ -325,7 +364,7 @@ public class WhatsappLembreteService {
             return new LembreteWhatsappResponseDTO(
                     preview.agendamentoId(),
                     preview.nomeCliente(),
-                    telefoneFormatado,
+                    telefoneMascarado,
                     preview.estabelecimentoNome(),
                     preview.enderecoEstabelecimento(),
                     preview.linkGps(),
@@ -380,7 +419,10 @@ public class WhatsappLembreteService {
                 : montarTextoMensagemUmaHoraEMeia(nomeCliente, nomeEstabelecimento, nomeServico, nomeProfissional, data, horario, enderecoEstabelecimento, linkGps);
 
         String telefoneE164 = formatarTelefoneParaE164(telefone);
-        String textoCodificado = URLEncoder.encode(mensagemProfissional, StandardCharsets.UTF_8);
+        String textoCodificado = URLEncoder.encode(mensagemProfissional, StandardCharsets.UTF_8)
+                .replace("+", "%20")
+                .replace("(", "%28")
+                .replace(")", "%29");
         String whatsappUrl = telefoneE164.isBlank()
                 ? "https://wa.me/?text=" + textoCodificado
                 : "https://wa.me/" + telefoneE164 + "?text=" + textoCodificado;
@@ -388,7 +430,7 @@ public class WhatsappLembreteService {
         return new LembreteWhatsappResponseDTO(
                 agendamento.getId(),
                 nomeCliente,
-                telefone,
+                mascararTelefone(telefoneE164),
                 nomeEstabelecimento,
                 enderecoEstabelecimento,
                 linkGps,
@@ -405,19 +447,135 @@ public class WhatsappLembreteService {
         );
     }
 
+    private LembreteWhatsappResponseDTO construirPreviewBlocoResumo(
+            Agendamento agendamento,
+            int indice,
+            int total
+    ) {
+        String nomeServico = servicoRepository.findById(agendamento.getServicoId())
+                .map(Servico::getNome)
+                .orElse("Procedimento de Beleza");
+
+        Optional<Estabelecimento> estabelecimentoOpt = estabelecimentoRepository.findById(agendamento.getEstabelecimentoId());
+        String enderecoEstabelecimento = estabelecimentoOpt
+                .map(this::formatarEnderecoCompleto)
+                .orElse("Consulte o endereço no aplicativo Agenda Rosa");
+
+        String linkGps = gerarLinkGps(estabelecimentoOpt.orElse(null), enderecoEstabelecimento);
+
+        String nomeCliente = (agendamento.getNomeCliente() != null && !agendamento.getNomeCliente().isBlank())
+                ? agendamento.getNomeCliente()
+                : "Cliente";
+
+        String nomeEstabelecimento = (agendamento.getEstabelecimentoNome() != null && !agendamento.getEstabelecimentoNome().isBlank())
+                ? agendamento.getEstabelecimentoNome()
+                : "Estabelecimento Parceiro";
+
+        String nomeProfissional = (agendamento.getProfissional() != null && !agendamento.getProfissional().isBlank())
+                ? agendamento.getProfissional()
+                : "Especialista";
+
+        String data = agendamento.getDataAgendamento() != null ? agendamento.getDataAgendamento() : agendamento.getData();
+        String horario = agendamento.getHorarioInicio() != null ? agendamento.getHorarioInicio() : agendamento.getHorario();
+        String status = agendamento.getStatus() != null ? agendamento.getStatus() : "Confirmado";
+        String telefone = agendamento.getTelefoneCliente() != null ? agendamento.getTelefoneCliente() : "";
+
+        String mensagemBloco = montarTextoBlocoResumoAgendamento(
+                indice,
+                total,
+                nomeEstabelecimento,
+                nomeServico,
+                nomeProfissional,
+                data,
+                horario,
+                status,
+                enderecoEstabelecimento,
+                linkGps
+        );
+
+        String telefoneE164 = formatarTelefoneParaE164(telefone);
+        String textoCodificado = URLEncoder.encode(mensagemBloco, StandardCharsets.UTF_8)
+                .replace("+", "%20")
+                .replace("(", "%28")
+                .replace(")", "%29");
+        String whatsappUrl = telefoneE164.isBlank()
+                ? "https://wa.me/?text=" + textoCodificado
+                : "https://wa.me/" + telefoneE164 + "?text=" + textoCodificado;
+
+        return new LembreteWhatsappResponseDTO(
+                agendamento.getId(),
+                nomeCliente,
+                mascararTelefone(telefoneE164),
+                nomeEstabelecimento,
+                enderecoEstabelecimento,
+                linkGps,
+                nomeServico,
+                nomeProfissional,
+                data,
+                horario,
+                calcularMinutosRestantesOuPadrao(agendamento),
+                TIPO_RESUMO_AGENDAMENTO,
+                mensagemBloco,
+                whatsappUrl,
+                "PRONTO_PARA_ENVIO",
+                LocalDateTime.now().toString()
+        );
+    }
+
     /**
-     * Gera o link direto de GPS para navegação (Google Maps / Waze).
-     * Se houver latitude e longitude cadastradas, utiliza as coordenadas exatas;
-     * caso contrário, codifica o endereço completo para busca na rota do Google Maps.
+     * Monta um bloco de mensagem individual para cada agendamento enviado sob demanda via IA.
+     */
+    public String montarTextoBlocoResumoAgendamento(
+            int indice,
+            int total,
+            String nomeEstabelecimento,
+            String nomeServico,
+            String nomeProfissional,
+            String data,
+            String horarioInicio,
+            String status,
+            String enderecoEstabelecimento,
+            String linkGps
+    ) {
+        String mapaLinha = (linkGps != null && !linkGps.isBlank())
+                ? "\n📍 *Como chegar (Mapa):* " + linkGps
+                : "";
+
+        return """
+                🌸 *Agenda Rosa — Seu Agendamento (%d/%d)*
+
+                • *Estabelecimento:* %s
+                • *Serviço:* %s
+                • *Profissional:* %s
+                • *Data e Horário:* %s às *%s*
+                • *Status:* %s
+                • *Endereço:* %s%s
+                """.formatted(
+                indice,
+                total,
+                nomeEstabelecimento,
+                nomeServico,
+                nomeProfissional,
+                formatarDataBr(data),
+                horarioInicio != null ? horarioInicio : "--:--",
+                status,
+                enderecoEstabelecimento,
+                mapaLinha
+        ).trim();
+    }
+
+    /**
+     * Gera o link direto de mapa sem parâmetros '?' (formato /maps/place/...) para evitar
+     * erros de codificação (%3F / 404) ao abrir links do Google Maps a partir do WhatsApp.
      */
     public String gerarLinkGps(Estabelecimento e, String enderecoCompleto) {
         if (e != null && e.getLatitude() != null && e.getLongitude() != null) {
-            return "https://www.google.com/maps/search/?api=1&query=" + e.getLatitude() + "," + e.getLongitude();
+            return "https://www.google.com/maps/place/" + e.getLatitude() + "," + e.getLongitude();
         }
         if (enderecoCompleto != null && !enderecoCompleto.isBlank()
                 && !enderecoCompleto.toLowerCase().contains("consulte no aplicativo")) {
-            return "https://www.google.com/maps/search/?api=1&query="
-                    + URLEncoder.encode(enderecoCompleto, StandardCharsets.UTF_8);
+            return "https://www.google.com/maps/place/"
+                    + URLEncoder.encode(enderecoCompleto, StandardCharsets.UTF_8).replace("+", "%20");
         }
         return "https://www.google.com/maps";
     }
@@ -523,6 +681,28 @@ public class WhatsappLembreteService {
             return digitos;
         }
         return "55" + digitos;
+    }
+
+    /**
+     * Mascara o número de telefone para exibição segura em respostas e logs (LGPD),
+     * preservando apenas prefixo (DDI/DDD) e os 4 dígitos finais (ex: "5562*****0716").
+     */
+    public String mascararTelefone(String telefone) {
+        if (telefone == null || telefone.isBlank()) {
+            return "";
+        }
+        String digitos = telefone.replaceAll("\\D", "");
+        if (digitos.length() <= 4) {
+            return "****";
+        }
+        if (digitos.length() <= 8) {
+            return "*".repeat(digitos.length() - 4) + digitos.substring(digitos.length() - 4);
+        }
+        int prefixoLen = digitos.startsWith("55") ? 4 : 2;
+        String prefixo = digitos.substring(0, prefixoLen);
+        String sufixo = digitos.substring(digitos.length() - 4);
+        int meioLen = Math.max(4, digitos.length() - prefixoLen - 4);
+        return prefixo + "*".repeat(meioLen) + sufixo;
     }
 
     private String formatarDataBr(String dataIso) {

@@ -269,10 +269,9 @@ export const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
     borderColor: theme.colors.primary,
   },
-  timeSlotPillDisabled: {
-    backgroundColor: '#F3F4F6',
-    borderColor: '#E5E7EB',
-    opacity: 0.65,
+  timeSlotPillUnavailable: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
   },
   timeSlotText: {
     fontSize: 13,
@@ -283,15 +282,61 @@ export const styles = StyleSheet.create({
     color: theme.colors.white,
     fontWeight: '700',
   },
-  timeSlotTextDisabled: {
-    color: '#9CA3AF',
+  timeSlotTextUnavailable: {
+    color: '#DC2626',
+    fontWeight: '600',
     textDecorationLine: 'line-through',
   },
   timeSlotStatusSubtext: {
     fontSize: 9.5,
     fontWeight: '700',
-    color: '#9CA3AF',
+    color: '#B91C1C',
     marginTop: 1,
+  },
+  timeSlotLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: 10,
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  legendDotAvailable: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.colors.primary,
+  },
+  legendDotUnavailable: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#DC2626',
+  },
+  legendText: {
+    fontSize: 11.5,
+    color: theme.colors.textSecondary,
+  },
+  closedDayBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 16,
+  },
+  closedDayText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#B91C1C',
   },
 
   // Campo de Observações
