@@ -166,4 +166,49 @@ class DisponibilidadeServiceTest {
                 disponibilidadeService.validarFuncionamentoEBloqueios(99, 43, amanha, LocalTime.of(14, 0), LocalTime.of(14, 30))
         );
     }
+
+    @Test
+    @DisplayName("Deve marcar 09:00 como OCUPADO para serviço de 2 horas quando 10:00 já está ocupado")
+    void consultarDisponibilidade_Servico2HorasCom10hOcupado_DeveBloquear09h() {
+        LocalDate proximaSegunda = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        String dataStr = proximaSegunda.toString();
+
+        Estabelecimento loja = new Estabelecimento();
+        loja.setId(1);
+        loja.setEmpresaId(1);
+
+        HorarioFuncionamento segunda = new HorarioFuncionamento(1, 1, 1, 1, "09:00", "15:00", null, null);
+
+        // Agendamento existente ocupando das 10:00 às 11:00 (simulando registro da web sem horarioFim preenchido)
+        Agendamento ocupado10h = new Agendamento();
+        ocupado10h.setId(55);
+        ocupado10h.setProfissionalId(5);
+        ocupado10h.setHorario("10:00");
+        ocupado10h.setHorarioInicio("10:00");
+        ocupado10h.setHorarioFim(null);
+
+        when(estabelecimentoRepository.findById(1)).thenReturn(Optional.of(loja));
+        when(horarioFuncionamentoRepository.findByEmpresaId(1)).thenReturn(List.of(segunda));
+        when(bloqueioHorarioRepository.findByEmpresaIdAndDataBloqueio(1, dataStr)).thenReturn(Collections.emptyList());
+        when(agendamentoRepository.findAtivosDoProfissionalNaData(5, dataStr)).thenReturn(List.of(ocupado10h));
+
+        DisponibilidadeDiaResponseDTO resp = disponibilidadeService.consultarDisponibilidade(
+                1, dataStr, 5, null, 120
+        );
+
+        HorarioSlotDTO slot0900 = resp.horarios().stream().filter(h -> "09:00".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot0930 = resp.horarios().stream().filter(h -> "09:30".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot1000 = resp.horarios().stream().filter(h -> "10:00".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot1100 = resp.horarios().stream().filter(h -> "11:00".equals(h.horario())).findFirst().orElseThrow();
+
+        assertFalse(slot0900.disponivel(), "09:00 deve ficar bloqueado para serviço de 2h quando 10:00 está ocupado");
+        assertEquals("OCUPADO", slot0900.status());
+        assertFalse(slot0930.disponivel());
+        assertFalse(slot1000.disponivel());
+        assertTrue(slot1100.disponivel(), "11:00 às 13:00 está livre após o término das 11:00");
+
+        assertTrue(disponibilidadeService.existeConflitoAgendamento(
+                5, dataStr, LocalTime.of(9, 0), LocalTime.of(11, 0)
+        ));
+    }
 }

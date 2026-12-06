@@ -35,6 +35,22 @@ public interface AgendamentoRepository extends JpaRepository<Agendamento, Intege
     );
 
     /**
+     * Lista todos os agendamentos ativos de um profissional em uma data específica,
+     * permitindo comparação exata de intervalos com LocalTime (inclusive registros da versão web).
+     */
+    @Query("""
+        SELECT a FROM Agendamento a
+        WHERE a.profissionalId = :profissionalId
+          AND (a.dataAgendamento = :data OR a.data = :data)
+          AND a.canceladoEm IS NULL
+          AND LOWER(a.status) NOT IN ('cancelado', 'recusado')
+    """)
+    List<Agendamento> findAtivosDoProfissionalNaData(
+        @Param("profissionalId") Integer profissionalId,
+        @Param("data") String data
+    );
+
+    /**
      * Lista todos os agendamentos de um determinado cliente ordenados por data e horário decrescentes.
      */
     List<Agendamento> findByClienteIdOrderByDataDescHorarioDesc(Integer clienteId);

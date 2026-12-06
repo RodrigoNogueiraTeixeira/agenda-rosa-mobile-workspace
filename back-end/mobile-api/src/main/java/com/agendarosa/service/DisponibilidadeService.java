@@ -34,6 +34,7 @@ import java.util.Optional;
 public class DisponibilidadeService {
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter TIME_PARSER = DateTimeFormatter.ofPattern("H:mm");
     private static final ZoneId ZONA_BRASIL = ZoneId.of("America/Sao_Paulo");
     private static final LocalTime ABERTURA_PADRAO = LocalTime.of(9, 0);
     private static final LocalTime FECHAMENTO_PADRAO = LocalTime.of(19, 0);
@@ -68,18 +69,22 @@ public class DisponibilidadeService {
     }
 
     /**
-     * Faz parse tolerante de strings de horário ("HH:mm" ou "HH:mm:ss").
+     * Faz parse tolerante de strings de horário ("HH:mm", "H:mm" ou "HH:mm:ss").
      */
     private LocalTime parseHorarioSeguro(String valor, LocalTime fallback) {
         if (valor == null || valor.isBlank()) {
             return fallback;
         }
         String limpo = valor.trim();
-        if (limpo.length() >= 5) {
-            limpo = limpo.substring(0, 5);
+        int primeiroDoisPontos = limpo.indexOf(':');
+        if (primeiroDoisPontos > 0) {
+            int segundoDoisPontos = limpo.indexOf(':', primeiroDoisPontos + 1);
+            if (segundoDoisPontos > 0) {
+                limpo = limpo.substring(0, segundoDoisPontos);
+            }
         }
         try {
-            return LocalTime.parse(limpo, TIME_FORMATTER);
+            return LocalTime.parse(limpo, TIME_PARSER);
         } catch (Exception ex) {
             return fallback;
         }
@@ -117,6 +122,21 @@ public class DisponibilidadeService {
             Integer profissionalId,
             Integer servicoId
     ) {
+        return consultarDisponibilidade(estabelecimentoId, dataStr, profissionalId, servicoId, null);
+    }
+
+    /**
+     * Retorna a grade de horários para uma loja, data, profissional e serviço (ou duração total de múltiplos serviços),
+     * classificando cada slot como DISPONIVEL, OCUPADO, BLOQUEADO, INTERVALO ou PASSADO.
+     */
+    @Transactional(readOnly = true)
+    public DisponibilidadeDiaResponseDTO consultarDisponibilidade(
+            Integer estabelecimentoId,
+            String dataStr,
+            Integer profissionalId,
+            Integer servicoId,
+            Integer duracaoMinutosInformada
+    ) {
         Estabelecimento estabelecimento = estabelecimentoRepository.findById(estabelecimentoId)
                 .orElseThrow(() -> new IllegalArgumentException("Estabelecimento não encontrado com o ID: " + estabelecimentoId));
 
@@ -127,7 +147,9 @@ public class DisponibilidadeService {
                 : estabelecimento.getId();
 
         int duracaoMinutos = 60;
-        if (servicoId != null) {
+        if (duracaoMinutosInformada != null && duracaoMinutosInformada > 0) {
+            duracaoMinutos = duracaoMinutosInformada;
+        } else if (servicoId != null) {
             duracaoMinutos = servicoRepository.findById(servicoId)
                     .map(Servico::getDuracaoMinutos)
                     .filter(d -> d != null && d > 0)
@@ -184,10 +206,17 @@ public class DisponibilidadeService {
             }
         }
 
-        // 3. Busca agendamentos ativos do profissional neste dia
-        List<Agendamento> agendamentosDia = (profissionalId != null)
-                ? agendamentoRepository.buscarConflitos(profissionalId, dataStr, "00:00", "23:59")
-                : Collections.emptyList();
+        // 3. Busca todos os agendamentos ativos do profissional neste dia (inclusive registros da web sem horario_fim)
+        List<Agendamento> agendamentosDia = Collections.emptyList();
+        if (profissionalId != null) {
+            List<Agendamento> ativos = agendamentoRepository.findAtivosDoProfissionalNaData(profissionalId, dataStr);
+            if (ativos != null && !ativos.isEmpty()) {
+                agendamentosDia = ativos;
+            } else {
+                List<Agendamento> fallback = agendamentoRepository.buscarConflitos(profissionalId, dataStr, "00:00", "23:59");
+                agendamentosDia = fallback != null ? fallback : Collections.emptyList();
+            }
+        }
 
         // 4. Monta a grade de horários respeitando abertura, fechamento, intervalo, bloqueios e agendamentos
         List<HorarioSlotDTO> slots = new ArrayList<>();
@@ -341,5 +370,48 @@ public class DisponibilidadeService {
                 );
             }
         }
+    }
+
+    /**
+     * Verifica com LocalTime (imune a diferenças de formato como "9:00" vs "09:00" ou horario_fim nulo)
+     * se já existe qualquer agendamento ativo do profissional sobrepondo o intervalo [horarioInicio, horarioFim).
+     */
+    @Transactional(readOnly = true)
+    public boolean existeConflitoAgendamento(
+            Integer profissionalId,
+            String dataStr,
+            LocalTime horarioInicio,
+            LocalTime horarioFim
+    ) {
+        if (profissionalId == null || dataStr == null || horarioInicio == null || horarioFim == null) {
+            return false;
+        }
+        List<Agendamento> ativos = agendamentoRepository.findAtivosDoProfissionalNaData(profissionalId, dataStr);
+        if (ativos == null || ativos.isEmpty()) {
+            return false;
+        }
+        for (Agendamento a : ativos) {
+            LocalTime aIni = parseHorarioSeguro(
+                    a.getHorarioInicio() != null ? a.getHorarioInicio() : a.getHorario(),
+                    null
+            );
+            if (aIni == null) {
+                continue;
+            }
+            LocalTime aFim = parseHorarioSeguro(a.getHorarioFim(), null);
+            if (aFim == null) {
+                int duracaoExistente = (a.getServicoId() != null)
+                        ? servicoRepository.findById(a.getServicoId())
+                                .map(Servico::getDuracaoMinutos)
+                                .filter(d -> d != null && d > 0)
+                                .orElse(60)
+                        : 60;
+                aFim = aIni.plusMinutes(duracaoExistente);
+            }
+            if (sobrepoe(horarioInicio, horarioFim, aIni, aFim)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

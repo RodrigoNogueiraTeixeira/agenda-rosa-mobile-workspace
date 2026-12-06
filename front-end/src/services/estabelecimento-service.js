@@ -87,7 +87,7 @@ export const estabelecimentoService = {
    */
   async consultarHorariosDisponiveis(
     estabelecimentoId,
-    { data, profissionalId, servicoId } = {}
+    { data, profissionalId, servicoId, duracaoMinutos } = {}
   ) {
     const idSeguro = Number(estabelecimentoId);
     if (!idSeguro || !data) return null;
@@ -98,6 +98,9 @@ export const estabelecimentoService = {
     }
     if (servicoId) {
       params.push(`servicoId=${encodeURIComponent(String(servicoId))}`);
+    }
+    if (duracaoMinutos && Number(duracaoMinutos) > 0) {
+      params.push(`duracaoMinutos=${encodeURIComponent(String(Number(duracaoMinutos)))}`);
     }
 
     return await request(

@@ -74,19 +74,30 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     });
   });
 
-  it('exibe os serviços do estabelecimento e atualiza o valor total ao selecionar outro serviço', async () => {
+  it('exibe os serviços do estabelecimento, permite selecionar múltiplos serviços e envia a duração total na busca de horários', async () => {
     await render(<Agendamento loja={LOJA_EXEMPLO} />);
 
     await waitFor(() => {
       expect(screen.getByText('Microblading Fio a Fio')).toBeTruthy();
     });
 
-    // Primeiro serviço (R$ 450,00) já inicia selecionado
+    // Primeiro serviço (R$ 450,00, 120 min) já inicia selecionado
     expect(screen.getByText('Total: R$ 450,00')).toBeTruthy();
 
-    // Seleciona o segundo serviço (R$ 150,00) -> substitui a seleção e Total vai para R$ 150,00
+    // Seleciona também o segundo serviço (R$ 150,00, 60 min) -> Total R$ 600,00 e duração total 180 min
     await fireEvent.press(screen.getByText('Corte Moderno e Escova'));
-    expect(screen.getByText('Total: R$ 150,00')).toBeTruthy();
+    expect(screen.getByText('Total: R$ 600,00')).toBeTruthy();
+
+    await waitFor(() => {
+      expect(
+        estabelecimentoService.consultarHorariosDisponiveis
+      ).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          duracaoMinutos: 180,
+        })
+      );
+    });
   });
 
   it('permite escolher horário e confirmar o agendamento enviando os serviços escolhidos', async () => {

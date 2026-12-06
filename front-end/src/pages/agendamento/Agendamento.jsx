@@ -272,9 +272,14 @@ export default function Agendamento({
     }
   }
 
-  // Seleciona o serviço desejado (seleção única para evitar conflito de horário no mesmo agendamento)
+  // Alterna a seleção (checkbox) de 1 ou mais serviços
   function handleAlternarServico(servicoId) {
-    setServicosSelecionadosIds([servicoId]);
+    setServicosSelecionadosIds((atuais) => {
+      if (atuais.includes(servicoId)) {
+        return atuais.filter((id) => id !== servicoId);
+      }
+      return [...atuais, servicoId];
+    });
   }
 
   // Lista os objetos de serviços que estão marcados
@@ -302,7 +307,12 @@ export default function Agendamento({
   }, [servicosSelecionadosIds, todosProfissionais]);
 
   // Carrega grade real de horários (funcionamento da loja, bloqueios e horários ocupados do profissional)
+  // Considera a DURAÇÃO TOTAL de todos os serviços selecionados para não aceitar horários que invadam um ocupado.
   const servicoPrincipalSelecionadoId = servicosSelecionadosIds[0] || null;
+  const duracaoTotalMinutos = servicosMarcados.reduce(
+    (acc, item) => acc + (Number(item.duracaoMinutos) > 0 ? Number(item.duracaoMinutos) : 60),
+    0
+  );
   const dataISOSelecionada = formatarDataISO(dataSelecionada);
 
   useEffect(() => {
@@ -311,6 +321,7 @@ export default function Agendamento({
     async function carregarDisponibilidadeHorarios() {
       if (
         !loja?.id ||
+        carregandoDados ||
         typeof estabelecimentoService.consultarHorariosDisponiveis !== 'function'
       ) {
         return;
@@ -324,6 +335,7 @@ export default function Agendamento({
             data: dataISOSelecionada,
             profissionalId: profissionalSelecionado?.id,
             servicoId: servicoPrincipalSelecionadoId,
+            duracaoMinutos: duracaoTotalMinutos > 0 ? duracaoTotalMinutos : 60,
           }
         );
 
@@ -362,9 +374,11 @@ export default function Agendamento({
     };
   }, [
     loja?.id,
+    carregandoDados,
     dataISOSelecionada,
     profissionalSelecionado?.id,
     servicoPrincipalSelecionadoId,
+    duracaoTotalMinutos,
   ]);
 
   // Calcula a soma total dos serviços marcados
@@ -468,6 +482,7 @@ export default function Agendamento({
 
       const respostas = await agendamentoService.criarMultiplosAgendamentos({
         servicosIds: servicosSelecionadosIds,
+        servicosDetalhes: servicosMarcados,
         profissionalId: profissionalSelecionado.id,
         data: dataISO,
         horarioInicio: horarioSelecionado,
@@ -646,7 +661,7 @@ export default function Agendamento({
               />
               <Text style={styles.servicesTitle}>Serviços Prestados</Text>
             </View>
-            <Text style={styles.servicesHint}>Selecione o serviço</Text>
+            <Text style={styles.servicesHint}>Selecione 1 ou mais</Text>
           </View>
 
           {carregandoDados ? (
@@ -998,9 +1013,14 @@ export default function Agendamento({
         </View>
 
         <TouchableOpacity
-          style={[styles.confirmButton, enviando && { opacity: 0.75 }]}
+          style={[
+            styles.confirmButton,
+            (enviando || carregandoHorarios || !lojaAberta || !horarioSelecionado) && {
+              opacity: 0.65,
+            },
+          ]}
           onPress={handleConfirmarAgendamento}
-          disabled={enviando}
+          disabled={enviando || carregandoHorarios || !lojaAberta || !horarioSelecionado}
           activeOpacity={0.85}
         >
           {enviando ? (

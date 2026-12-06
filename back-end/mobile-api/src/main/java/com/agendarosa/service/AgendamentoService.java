@@ -126,7 +126,12 @@ public class AgendamentoService {
                 horarioFimStr
         );
 
-        if (!conflitos.isEmpty()) {
+        boolean temConflito = !conflitos.isEmpty()
+                || (disponibilidadeService != null
+                && disponibilidadeService.existeConflitoAgendamento(
+                        profissional.getId(), dto.data(), horarioInicio, horarioFim));
+
+        if (temConflito) {
             throw new IllegalArgumentException("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário.");
         }
     }
@@ -200,7 +205,12 @@ public class AgendamentoService {
                 horarioFimStr
         );
 
-        if (!conflitos.isEmpty()) {
+        boolean temConflito = !conflitos.isEmpty()
+                || (disponibilidadeService != null
+                && disponibilidadeService.existeConflitoAgendamento(
+                        profissional.getId(), dto.data(), horarioInicio, horarioFim));
+
+        if (temConflito) {
             throw new IllegalArgumentException("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário.");
         }
 

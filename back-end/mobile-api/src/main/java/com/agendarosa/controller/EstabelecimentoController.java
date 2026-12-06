@@ -137,13 +137,14 @@ public class EstabelecimentoController {
             @PathVariable Integer id,
             @RequestParam String data,
             @RequestParam(required = false) Integer profissionalId,
-            @RequestParam(required = false) Integer servicoId
+            @RequestParam(required = false) Integer servicoId,
+            @RequestParam(required = false) Integer duracaoMinutos
     ) {
         if (disponibilidadeService == null) {
             throw new IllegalStateException("Serviço de disponibilidade indisponível.");
         }
         DisponibilidadeDiaResponseDTO disponibilidade = disponibilidadeService.consultarDisponibilidade(
-                id, data, profissionalId, servicoId
+                id, data, profissionalId, servicoId, duracaoMinutos
         );
         return ResponseEntity.ok(disponibilidade);
     }
