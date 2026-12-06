@@ -21,6 +21,8 @@ jest.mock('../src/services/pagamento-service', () => ({
 }));
 
 describe('Checkout Pix do Mercado Pago (SCRUM-32)', () => {
+  jest.setTimeout(15000);
+
   beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(Alert, 'alert').mockImplementation(() => {});

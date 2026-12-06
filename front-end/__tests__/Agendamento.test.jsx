@@ -169,4 +169,58 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     expect(slotBloqueado.props.accessibilityState?.disabled).toBe(true);
     expect(slotLivre.props.accessibilityState?.disabled).toBe(false);
   });
+
+  it('impede confirmar agendamento de 3 horas (09:00-12:00) se 10:00 ficou ocupado na revalidação pré-envio', async () => {
+    estabelecimentoService.consultarHorariosDisponiveis.mockResolvedValue({
+      data: '2026-12-07',
+      aberto: true,
+      horarioAbertura: '09:00',
+      horarioFechamento: '19:00',
+      mensagem: '2 horários livres',
+      horarios: [
+        { horario: '09:00', disponivel: true, status: 'DISPONIVEL', motivo: null },
+        { horario: '14:00', disponivel: true, status: 'DISPONIVEL', motivo: null },
+      ],
+    });
+
+    await render(<Agendamento loja={LOJA_EXEMPLO} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Microblading Fio a Fio')).toBeTruthy();
+    });
+
+    // Marca segundo serviço (120 + 60 = 180 min = 3 horas)
+    await fireEvent.press(screen.getByText('Corte Moderno e Escova'));
+
+    await waitFor(() => {
+      expect(screen.getByText('Horário disponível (180 min)')).toBeTruthy();
+      expect(screen.getByLabelText('Selecionar horário 09:00')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByLabelText('Selecionar horário 09:00'));
+
+    // Na revalidação atômica pré-envio, o back-end indica que 09:00 (09:00-12:00) agora conflita com 10:00
+    estabelecimentoService.consultarHorariosDisponiveis.mockResolvedValueOnce({
+      data: '2026-12-07',
+      aberto: true,
+      horarioAbertura: '09:00',
+      horarioFechamento: '19:00',
+      mensagem: '1 horário livre',
+      horarios: [
+        { horario: '09:00', disponivel: false, status: 'OCUPADO', motivo: 'Horário já reservado' },
+        { horario: '14:00', disponivel: true, status: 'DISPONIVEL', motivo: null },
+      ],
+    });
+
+    await fireEvent.press(screen.getByText('Confirmar Agendamento'));
+
+    await waitFor(() => {
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Horário indisponível',
+        expect.stringContaining('180 min')
+      );
+    });
+
+    expect(agendamentoService.criarMultiplosAgendamentos).not.toHaveBeenCalled();
+  });
 });

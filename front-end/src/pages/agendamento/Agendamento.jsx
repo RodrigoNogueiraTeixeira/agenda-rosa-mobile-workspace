@@ -480,6 +480,50 @@ export default function Agendamento({
     try {
       const dataISO = formatarDataISO(dataSelecionada);
 
+      // Validação atômica pré-envio: checa o bloco completo (duração total de todos os serviços)
+      // antes de enviar até o 1º serviço, evitando reserva parcial quando um horário intermediário está ocupado.
+      if (
+        loja?.id &&
+        typeof estabelecimentoService.consultarHorariosDisponiveis === 'function'
+      ) {
+        const duracaoValidacao =
+          duracaoTotalMinutos > 0 ? duracaoTotalMinutos : 60;
+        const checagem = await estabelecimentoService
+          .consultarHorariosDisponiveis(loja.id, {
+            data: dataISO,
+            profissionalId: profissionalSelecionado.id,
+            servicoId: servicosSelecionadosIds[0],
+            duracaoMinutos: duracaoValidacao,
+          })
+          .catch(() => null);
+
+        if (checagem) {
+          const slotsAtualizados = Array.isArray(checagem.horarios)
+            ? checagem.horarios
+            : [];
+          setLojaAberta(Boolean(checagem.aberto));
+          setMensagemDisponibilidade(checagem.mensagem || '');
+          setSlotsHorarios(slotsAtualizados);
+
+          const slotEscolhido = slotsAtualizados.find(
+            (s) => s.horario === horarioSelecionado
+          );
+          if (!checagem.aberto || !slotEscolhido || !slotEscolhido.disponivel) {
+            const motivo =
+              slotEscolhido?.motivo ||
+              checagem.mensagem ||
+              'O período total dos serviços selecionados conflita com um horário já ocupado ou bloqueado.';
+            Alert.alert(
+              'Horário indisponível',
+              `${motivo} (duração total: ${duracaoValidacao} min). Escolha outro horário livre.`
+            );
+            const proximoLivre = slotsAtualizados.find((s) => s.disponivel);
+            setHorarioSelecionado(proximoLivre ? proximoLivre.horario : '');
+            return;
+          }
+        }
+      }
+
       const respostas = await agendamentoService.criarMultiplosAgendamentos({
         servicosIds: servicosSelecionadosIds,
         servicosDetalhes: servicosMarcados,
@@ -810,6 +854,7 @@ export default function Agendamento({
         <View style={styles.scheduleHeaderRow}>
           <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>
             Horário disponível
+            {duracaoTotalMinutos > 0 ? ` (${duracaoTotalMinutos} min)` : ''}
           </Text>
           <Text
             style={[

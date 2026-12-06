@@ -259,8 +259,20 @@ public class DisponibilidadeService {
                 if (disponivel) {
                     for (Agendamento a : agendamentosDia) {
                         LocalTime aIni = parseHorarioSeguro(a.getHorarioInicio() != null ? a.getHorarioInicio() : a.getHorario(), null);
-                        LocalTime aFim = parseHorarioSeguro(a.getHorarioFim(), aIni != null ? aIni.plusMinutes(60) : null);
-                        if (aIni != null && aFim != null && sobrepoe(cursor, slotFim, aIni, aFim)) {
+                        if (aIni == null) {
+                            continue;
+                        }
+                        LocalTime aFim = parseHorarioSeguro(a.getHorarioFim(), null);
+                        if (aFim == null) {
+                            int duracaoExistente = (a.getServicoId() != null)
+                                    ? servicoRepository.findById(a.getServicoId())
+                                            .map(Servico::getDuracaoMinutos)
+                                            .filter(d -> d != null && d > 0)
+                                            .orElse(60)
+                                    : 60;
+                            aFim = aIni.plusMinutes(duracaoExistente);
+                        }
+                        if (sobrepoe(cursor, slotFim, aIni, aFim)) {
                             disponivel = false;
                             status = "OCUPADO";
                             motivo = "Horário já reservado";
