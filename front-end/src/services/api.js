@@ -12,9 +12,12 @@ export async function request(endpoint, options = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
   
   const token = await authStorage.getToken();
-  
+  const temCorpo = options.body !== undefined && options.body !== null;
+
+  // Só envia Content-Type: application/json quando houver body (POST/PUT/PATCH),
+  // evitando Preflight CORS desnecessário em requisições GET públicas no navegador Web
   const headers = {
-    'Content-Type': 'application/json',
+    ...(temCorpo ? { 'Content-Type': 'application/json' } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
   };

@@ -88,6 +88,64 @@ function formatarDataISO(dataObj) {
   return `${ano}-${mes}-${dia}`;
 }
 
+// Verifica se um horário (HH:mm) na data selecionada já passou em relação ao momento atual
+function horarioJaPassou(dataObj, horarioStr) {
+  if (!dataObj || !horarioStr) return false;
+  const agora = new Date();
+
+  const mesmoDia =
+    dataObj.getFullYear() === agora.getFullYear() &&
+    dataObj.getMonth() === agora.getMonth() &&
+    dataObj.getDate() === agora.getDate();
+
+  if (!mesmoDia) {
+    const hojeZero = new Date();
+    hojeZero.setHours(0, 0, 0, 0);
+    return dataObj < hojeZero;
+  }
+
+  const [hora, minuto] = String(horarioStr)
+    .split(':')
+    .map((n) => Number(n) || 0);
+  const dataHoraSlot = new Date(
+    dataObj.getFullYear(),
+    dataObj.getMonth(),
+    dataObj.getDate(),
+    hora,
+    minuto,
+    0
+  );
+
+  return dataHoraSlot <= agora;
+}
+
+// Monta o endereço completo sem duplicar Cidade e Bairro quando o campo endereco já os contém
+function montarEnderecoUnico(loja) {
+  if (!loja) return '';
+  const enderecoBase = String(loja.endereco || '').trim();
+  const bairro = String(loja.bairro || '').trim();
+  const cidade = String(loja.cidade || '').trim();
+
+  const partes = [];
+  if (
+    cidade &&
+    !enderecoBase.toLowerCase().includes(cidade.toLowerCase())
+  ) {
+    partes.push(cidade);
+  }
+  if (
+    bairro &&
+    !enderecoBase.toLowerCase().includes(bairro.toLowerCase())
+  ) {
+    partes.push(bairro);
+  }
+  if (enderecoBase) {
+    partes.push(enderecoBase);
+  }
+
+  return partes.join(', ');
+}
+
 // Verifica se um profissional atende aos serviços selecionados com base na especialidade
 function profissionalAtendeServicos(profissional, servicosSelecionados) {
   if (!servicosSelecionados || servicosSelecionados.length === 0) return true;
@@ -153,26 +211,25 @@ export default function Agendamento({
   onVoltar,
   onAgendamentoConcluido,
 }) {
-  // Data padrão: amanhã (para garantir que sempre seja uma data futura válida no back-end)
-  const amanha = new Date();
-  amanha.setDate(amanha.getDate() + 1);
+  // Data padrão: sempre o dia atual (hoje), permitindo que o usuário edite para outro dia no calendário
+  const dataHoje = new Date();
 
   const [servicosDisponiveis, setServicosDisponiveis] = useState(
     Array.isArray(loja?.servicosDestaque) && loja.servicosDestaque.length > 0
       ? loja.servicosDestaque
       : SERVICOS_PADRAO
   );
+  // Inicia sem nenhum serviço, profissional ou horário pré-selecionados
   const [servicosSelecionadosIds, setServicosSelecionadosIds] = useState([]);
   const [todosProfissionais, setTodosProfissionais] = useState(PROFISSIONAIS_PADRAO);
-  const [profissionalSelecionado, setProfissionalSelecionado] = useState(
-    PROFISSIONAIS_PADRAO[0]
-  );
+  const [profissionalSelecionado, setProfissionalSelecionado] = useState(null);
   const [mostrarListaProfissionais, setMostrarListaProfissionais] = useState(false);
 
   // Estados de Data, Calendário e Horário (integrado a horarios_funcionamento + bloqueios_horarios + agendamentos)
-  const [dataSelecionada, setDataSelecionada] = useState(amanha);
-  const [mesCalendario, setMesCalendario] = useState(amanha.getMonth());
-  const [anoCalendario, setAnoCalendario] = useState(amanha.getFullYear());
+  // Inicia na data atual (hoje) e sem nenhum horário pré-selecionado
+  const [dataSelecionada, setDataSelecionada] = useState(dataHoje);
+  const [mesCalendario, setMesCalendario] = useState(dataHoje.getMonth());
+  const [anoCalendario, setAnoCalendario] = useState(dataHoje.getFullYear());
   const [calendarioVisivel, setCalendarioVisivel] = useState(false);
   const [slotsHorarios, setSlotsHorarios] = useState(() =>
     HORARIOS_PADRAO.map((h) => ({
@@ -185,7 +242,7 @@ export default function Agendamento({
   const [lojaAberta, setLojaAberta] = useState(true);
   const [mensagemDisponibilidade, setMensagemDisponibilidade] = useState('');
   const [carregandoHorarios, setCarregandoHorarios] = useState(false);
-  const [horarioSelecionado, setHorarioSelecionado] = useState(HORARIOS_PADRAO[0]);
+  const [horarioSelecionado, setHorarioSelecionado] = useState('');
   const [observacoes, setObservacoes] = useState('');
 
   // Estados de Localização (Latitude/Longitude via loja ou BrasilAPI CEP) e Mapa
@@ -201,6 +258,7 @@ export default function Agendamento({
   const [checkoutPixVisivel, setCheckoutPixVisivel] = useState(false);
   const [agendamentoIdCriado, setAgendamentoIdCriado] = useState(null);
   const [respostasAgendamento, setRespostasAgendamento] = useState(null);
+  const [agendamentosExistentes, setAgendamentosExistentes] = useState([]);
 
   // Carrega serviços completos, profissionais do estabelecimento e coordenadas pelo CEP (se necessário)
   useEffect(() => {
@@ -230,26 +288,70 @@ export default function Agendamento({
         }
         if (profissionaisApi.length > 0) {
           setTodosProfissionais(profissionaisApi);
-          setProfissionalSelecionado(profissionaisApi[0]);
         }
       }
 
       setServicosDisponiveis(listaServicos);
-      if (listaServicos.length > 0) {
-        setServicosSelecionadosIds([listaServicos[0].id]);
-      }
 
-      // Se a loja não tiver latitude/longitude mas tiver CEP, busca gratuitamente no BrasilAPI CEP v2
-      if ((!loja?.latitude || !loja?.longitude) && loja?.cep) {
-        buscarCoordenadasPorCep(loja.cep);
-      } else if (loja?.latitude && loja?.longitude) {
-        setCoordenadas({
-          latitude: loja.latitude,
-          longitude: loja.longitude,
-        });
-      }
+      // Carrega agendamentos existentes (da sessão e da API) para bloquear horários já ocupados pelo profissional
+      const locais = agendamentoService?.obterAgendamentosLocais
+        ? agendamentoService.obterAgendamentosLocais()
+        : [];
+      const daApi = agendamentoService?.listarMeusAgendamentos
+        ? await agendamentoService.listarMeusAgendamentos().catch(() => [])
+        : [];
+      setAgendamentosExistentes([...locais, ...(Array.isArray(daApi) ? daApi : [])]);
+
+      // Prioriza geocodificação exata pelo endereço (Rua, Número, Quadra/Lote, Bairro, Cidade, CEP)
+      // para que a miniatura do mapa bata exatamente com o local aberto no Google Maps
+      await resolverCoordenadasExatasDaLoja(loja);
     } finally {
       setCarregandoDados(false);
+    }
+  }
+
+  // Resolve a latitude e longitude exatas do endereço (suporta Rua, Número, Quadra/Lote e CEP)
+  async function resolverCoordenadasExatasDaLoja(dadosLoja) {
+    if (!dadosLoja) return;
+
+    // 1. Mantém imediatamente a coordenada cadastrada enquanto refina pelo endereço
+    if (dadosLoja.latitude && dadosLoja.longitude) {
+      setCoordenadas({
+        latitude: Number(dadosLoja.latitude),
+        longitude: Number(dadosLoja.longitude),
+      });
+    }
+
+    // 2. Geocodifica o endereço completo via ArcGIS GeocodeServer gratuito (alta precisão para Rua/Número/Quadra/Lote)
+    const enderecoLimpo = montarEnderecoUnico(dadosLoja);
+    if (enderecoLimpo) {
+      try {
+        const buscaCompleta = [enderecoLimpo, dadosLoja.cep, 'Brasil']
+          .filter(Boolean)
+          .join(', ');
+        const urlGeocode = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(
+          buscaCompleta
+        )}&maxLocations=1&f=json`;
+
+        const respGeo = await fetch(urlGeocode);
+        if (respGeo.ok) {
+          const jsonGeo = await respGeo.json();
+          const candidato = jsonGeo?.candidates?.[0];
+          const latGeo = Number(candidato?.location?.y);
+          const lonGeo = Number(candidato?.location?.x);
+          if (latGeo && lonGeo && (candidato?.score || 0) >= 75) {
+            setCoordenadas({ latitude: latGeo, longitude: lonGeo });
+            return;
+          }
+        }
+      } catch {
+        // Prossegue para o fallback de CEP ou coordenada do banco
+      }
+    }
+
+    // 3. Fallback: se não tiver latitude/longitude no banco mas tiver CEP, consulta BrasilAPI CEP v2
+    if ((!dadosLoja.latitude || !dadosLoja.longitude) && dadosLoja.cep) {
+      await buscarCoordenadasPorCep(dadosLoja.cep);
     }
   }
 
@@ -296,13 +398,14 @@ export default function Agendamento({
       ? profissionaisCompativeis
       : todosProfissionais;
 
-  // Atualiza automaticamente o profissional selecionado caso o filtro de serviço mude a lista
+  // Caso o profissional selecionado deixe de ser compatível após o usuário mudar os serviços marcados, limpa a seleção de profissional
   useEffect(() => {
     if (
+      profissionalSelecionado &&
       profissionaisExibidos.length > 0 &&
-      !profissionaisExibidos.some((p) => p.id === profissionalSelecionado?.id)
+      !profissionaisExibidos.some((p) => p.id === profissionalSelecionado.id)
     ) {
-      setProfissionalSelecionado(profissionaisExibidos[0]);
+      setProfissionalSelecionado(null);
     }
   }, [servicosSelecionadosIds, todosProfissionais]);
 
@@ -354,12 +457,14 @@ export default function Agendamento({
         }
 
         setHorarioSelecionado((atual) => {
+          if (!atual) return '';
           const atualAindaLivre = listaSlots.some(
-            (s) => s.horario === atual && s.disponivel
+            (s) =>
+              s.horario === atual &&
+              s.disponivel &&
+              !horarioJaPassou(dataSelecionada, s.horario)
           );
-          if (atualAindaLivre) return atual;
-          const primeiroLivre = listaSlots.find((s) => s.disponivel);
-          return primeiroLivre ? primeiroLivre.horario : '';
+          return atualAindaLivre ? atual : '';
         });
       } catch {
         // Mantém horários padrão caso o endpoint ainda não esteja disponível no servidor
@@ -387,16 +492,92 @@ export default function Agendamento({
     0
   );
 
+  const dataSelecionadaISO = formatarDataISO(dataSelecionada);
+
+  // Verifica se o profissional selecionado já possui um agendamento ativo (não cancelado) na data e horário
+  function horarioOcupadoParaProfissional(horarioStr) {
+    if (!profissionalSelecionado) return false;
+    return agendamentosExistentes.some((ag) => {
+      const statusAg = String(ag.status || '').toUpperCase();
+      if (statusAg.includes('CANCELAD') || statusAg.includes('REEMBOLSAD')) {
+        return false;
+      }
+
+      const mesmaData = String(ag.data || '').trim() === dataSelecionadaISO;
+      if (!mesmaData) return false;
+
+      const mesmoProfissional =
+        (ag.profissionalId &&
+          Number(ag.profissionalId) === Number(profissionalSelecionado.id)) ||
+        (ag.nomeProfissional &&
+          String(ag.nomeProfissional).trim().toLowerCase() ===
+          String(profissionalSelecionado.nome || '').trim().toLowerCase());
+
+      if (!mesmoProfissional) return false;
+
+      return String(ag.horarioInicio || '').trim() === horarioStr;
+    });
+  }
+
+  // Combina a grade real vinda da API (funcionamento, bloqueios e ocupações)
+  // com a validação local de horário passado e agendamentos recém-criados na sessão
+  const slotsHorariosEnriquecidos = slotsHorarios.map((slot) => {
+    const passou = horarioJaPassou(dataSelecionada, slot.horario);
+    const ocupadoLocal =
+      !passou && horarioOcupadoParaProfissional(slot.horario);
+    const disponivelFinal = Boolean(slot.disponivel) && !passou && !ocupadoLocal;
+    const statusFinal = !slot.disponivel
+      ? slot.status || 'OCUPADO'
+      : passou
+        ? 'ENCERRADO'
+        : ocupadoLocal
+          ? 'OCUPADO'
+          : 'DISPONIVEL';
+
+    return {
+      ...slot,
+      disponivel: disponivelFinal,
+      status: statusFinal,
+    };
+  });
+
+  const quantidadeHorariosLivres = slotsHorariosEnriquecidos.filter(
+    (s) => s.disponivel
+  ).length;
+
+  // Sempre que a data, o profissional ou os agendamentos mudarem, limpa o horário se ele tiver ficado inválido (passado ou ocupado)
+  useEffect(() => {
+    if (
+      horarioSelecionado &&
+      (horarioJaPassou(dataSelecionada, horarioSelecionado) ||
+        horarioOcupadoParaProfissional(horarioSelecionado))
+    ) {
+      setHorarioSelecionado('');
+    }
+  }, [
+    dataSelecionadaISO,
+    profissionalSelecionado?.id,
+    agendamentosExistentes.length,
+  ]);
+
   // Abre a localização exata da empresa no Google Maps (App nativo ou navegador)
+  // Prioriza o endereço escrito (Rua, Número, Quadra/Lote, Bairro, Cidade e CEP) para cravar o pino exato da porta;
+  // usa latitude,longitude como fallback quando o endereço textual não estiver preenchido
   async function handleAbrirNoGoogleMaps() {
-    const enderecoBusca = [loja?.nome, loja?.endereco, loja?.bairro, loja?.cidade]
+    const enderecoUnico = montarEnderecoUnico(loja);
+    const temEnderecoTextual = Boolean(
+      loja?.endereco && String(loja.endereco).trim().length > 0
+    );
+
+    const enderecoParaMaps = [enderecoUnico, loja?.cep]
       .filter(Boolean)
       .join(', ');
 
-    const query =
-      loja?.latitude && loja?.longitude
+    const query = temEnderecoTextual
+      ? encodeURIComponent(enderecoParaMaps)
+      : loja?.latitude && loja?.longitude
         ? `${loja.latitude},${loja.longitude}`
-        : encodeURIComponent(enderecoBusca || 'Salão de Beleza');
+        : encodeURIComponent(enderecoParaMaps || loja?.nome || 'Salão de Beleza');
 
     const urlMaps = `https://www.google.com/maps/search/?api=1&query=${query}`;
 
@@ -405,7 +586,7 @@ export default function Agendamento({
     } catch {
       Alert.alert(
         'Localização',
-        `Endereço: ${enderecoBusca || 'Consulte o estabelecimento.'}`
+        `Endereço: ${enderecoParaMaps || 'Consulte o estabelecimento.'}`
       );
     }
   }
@@ -472,7 +653,26 @@ export default function Agendamento({
     }
 
     if (!horarioSelecionado) {
-      Alert.alert('Atenção', 'Selecione um horário disponível.');
+      Alert.alert(
+        'Horário indisponível',
+        'Não há horários livres selecionados para esta data/profissional. Escolha outro horário ou outra data.'
+      );
+      return;
+    }
+
+    if (horarioJaPassou(dataSelecionada, horarioSelecionado)) {
+      Alert.alert(
+        'Horário já passou',
+        'A data e o horário do agendamento devem ser futuros. Por favor, escolha um horário válido.'
+      );
+      return;
+    }
+
+    if (horarioOcupadoParaProfissional(horarioSelecionado)) {
+      Alert.alert(
+        'Horário ocupado',
+        'O profissional selecionado já possui um agendamento neste horário. Por favor, escolha outro horário.'
+      );
       return;
     }
 
@@ -490,6 +690,10 @@ export default function Agendamento({
       });
 
       const nomesServicos = servicosMarcados.map((s) => s.nome).join(', ');
+      const duracaoTotal = servicosMarcados.reduce(
+        (acc, item) => acc + (Number(item.duracaoMinutos) || 60),
+        0
+      );
       let primeiroAgendamentoId =
         Array.isArray(respostas) && respostas[0]?.id ? respostas[0].id : null;
 
@@ -531,6 +735,31 @@ export default function Agendamento({
         }
       }
 
+      const novoRegistroLocal = {
+        id: primeiroAgendamentoId || Date.now(),
+        estabelecimentoId: loja?.id || 1,
+        estabelecimentoNome: loja?.nome || 'Boutique de Unhas Sensual',
+        nomeServico: nomesServicos,
+        duracaoMinutos: duracaoTotal,
+        profissionalId: profissionalSelecionado?.id || 1,
+        nomeProfissional: profissionalSelecionado?.nome || 'Profissional',
+        data: dataISO,
+        horarioInicio: horarioSelecionado,
+        total: totalPagar,
+        status: 'Aguardando Pagamento',
+        observacoes: observacoes ? observacoes.trim() : '',
+      };
+
+      // Atualiza estado local para refletir imediatamente o horário ocupado na sessão
+      setAgendamentosExistentes((atuais) => [novoRegistroLocal, ...atuais]);
+      if (
+        Array.isArray(respostas) &&
+        String(respostas[0]?.protocolo || '').startsWith('web-') &&
+        agendamentoService.registrarAgendamentoLocal
+      ) {
+        agendamentoService.registrarAgendamentoLocal(novoRegistroLocal);
+      }
+
       setAgendamentoIdCriado(primeiroAgendamentoId);
       setRespostasAgendamento(respostas);
 
@@ -546,36 +775,36 @@ export default function Agendamento({
           : `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi enviado para processamento! Acesse "Meus Agendamentos" para realizar o pagamento via Pix.`,
         primeiroAgendamentoId
           ? [
-              {
-                text: 'Ir para Checkout Pix',
-                onPress: () => setCheckoutPixVisivel(true),
+            {
+              text: 'Ir para Checkout Pix',
+              onPress: () => setCheckoutPixVisivel(true),
+            },
+            {
+              text: 'Concluir',
+              style: 'cancel',
+              onPress: () => {
+                setCheckoutPixVisivel(false);
+                if (onAgendamentoConcluido) {
+                  onAgendamentoConcluido(respostas);
+                } else if (onVoltar) {
+                  onVoltar();
+                }
               },
-              {
-                text: 'Concluir',
-                style: 'cancel',
-                onPress: () => {
-                  setCheckoutPixVisivel(false);
-                  if (onAgendamentoConcluido) {
-                    onAgendamentoConcluido(respostas);
-                  } else if (onVoltar) {
-                    onVoltar();
-                  }
-                },
-              },
-            ]
+            },
+          ]
           : [
-              {
-                text: 'Ir para Meus Agendamentos',
-                onPress: () => {
-                  setCheckoutPixVisivel(false);
-                  if (onAgendamentoConcluido) {
-                    onAgendamentoConcluido(respostas);
-                  } else if (onVoltar) {
-                    onVoltar();
-                  }
-                },
+            {
+              text: 'Ir para Meus Agendamentos',
+              onPress: () => {
+                setCheckoutPixVisivel(false);
+                if (onAgendamentoConcluido) {
+                  onAgendamentoConcluido(respostas);
+                } else if (onVoltar) {
+                  onVoltar();
+                }
               },
-            ]
+            },
+          ]
       );
     } catch (error) {
       Alert.alert(
@@ -587,9 +816,7 @@ export default function Agendamento({
     }
   }
 
-  const enderecoFormatado = [loja?.cidade, loja?.bairro, loja?.endereco]
-    .filter(Boolean)
-    .join(', ');
+  const enderecoFormatado = montarEnderecoUnico(loja);
 
   const textoProfissional = profissionalSelecionado
     ? profissionalSelecionado.especialidade
@@ -814,8 +1041,7 @@ export default function Agendamento({
           <Text
             style={[
               styles.freeSlotsText,
-              (!lojaAberta ||
-                slotsHorarios.filter((s) => s.disponivel).length === 0) && {
+              (!lojaAberta || quantidadeHorariosLivres === 0) && {
                 color: '#DC2626',
               },
             ]}
@@ -824,7 +1050,9 @@ export default function Agendamento({
               ? 'Verificando...'
               : !lojaAberta
                 ? 'Fechado neste dia'
-                : `${slotsHorarios.filter((s) => s.disponivel).length} horários livres`}
+                : quantidadeHorariosLivres === 1
+                  ? '1 horário livre'
+                  : `${quantidadeHorariosLivres} horários livres`}
           </Text>
         </View>
 
@@ -858,7 +1086,7 @@ export default function Agendamento({
           </View>
         ) : (
           <View style={styles.timeSlotsRow}>
-            {slotsHorarios.map((slot) => {
+            {slotsHorariosEnriquecidos.map((slot) => {
               const horario = slot.horario;
               const indisponivel = !slot.disponivel;
               const ativo = !indisponivel && horarioSelecionado === horario;

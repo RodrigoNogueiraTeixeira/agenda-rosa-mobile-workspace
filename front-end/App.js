@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Login from './src/pages/login';
 import EsqueciSenha from './src/pages/esqueci-senha';
@@ -15,6 +16,23 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   // Estado que guarda a loja escolhida quando o cliente clica em "Agendar"
   const [lojaSelecionada, setLojaSelecionada] = useState(null);
+
+  // Define idioma pt-BR e desativa o Google Tradutor automático no navegador Web
+  // para impedir traduções indevidas de rótulos ("Início", "Relevância") e quebras de layout
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.lang = 'pt-BR';
+      document.documentElement.setAttribute('translate', 'no');
+      document.documentElement.classList.add('notranslate');
+
+      if (!document.querySelector('meta[name="google"][content="notranslate"]')) {
+        const meta = document.createElement('meta');
+        meta.name = 'google';
+        meta.content = 'notranslate';
+        document.head.appendChild(meta);
+      }
+    }
+  }, []);
 
   // FUNÇÃO: Encerra a sessão do usuário, limpa o token JWT e permanece na Home deslogado
   async function handleLogout() {
