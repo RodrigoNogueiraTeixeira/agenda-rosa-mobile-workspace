@@ -211,4 +211,42 @@ class DisponibilidadeServiceTest {
                 5, dataStr, LocalTime.of(9, 0), LocalTime.of(11, 0)
         ));
     }
+
+    @Test
+    @DisplayName("Deve exibir horários próximos ao fechamento como FORA_EXPEDIENTE em vez de omiti-los e retornar intervalo no DTO")
+    void consultarDisponibilidade_ProximoAoFechamento_DeveMarcarForaExpediente() {
+        LocalDate proximaSegunda = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        String dataStr = proximaSegunda.toString();
+
+        Estabelecimento loja = new Estabelecimento();
+        loja.setId(25);
+        loja.setEmpresaId(22);
+
+        HorarioFuncionamento segunda = new HorarioFuncionamento(121, 22, 1, 1, "15:00", "19:00", "16:00", "16:30");
+
+        when(estabelecimentoRepository.findById(25)).thenReturn(Optional.of(loja));
+        when(horarioFuncionamentoRepository.findByEmpresaId(22)).thenReturn(List.of(segunda));
+        when(bloqueioHorarioRepository.findByEmpresaIdAndDataBloqueio(22, dataStr)).thenReturn(Collections.emptyList());
+        when(agendamentoRepository.findAtivosDoProfissionalNaData(5, dataStr)).thenReturn(Collections.emptyList());
+        when(agendamentoRepository.buscarConflitos(5, dataStr, "00:00", "23:59")).thenReturn(Collections.emptyList());
+
+        DisponibilidadeDiaResponseDTO resp = disponibilidadeService.consultarDisponibilidade(
+                25, dataStr, 5, null, 120
+        );
+
+        assertTrue(resp.aberto());
+        assertEquals("16:00", resp.intervaloInicio());
+        assertEquals("16:30", resp.intervaloFim());
+
+        HorarioSlotDTO slot1700 = resp.horarios().stream().filter(h -> "17:00".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot1730 = resp.horarios().stream().filter(h -> "17:30".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot1800 = resp.horarios().stream().filter(h -> "18:00".equals(h.horario())).findFirst().orElseThrow();
+
+        assertTrue(slot1700.disponivel(), "17:00 às 19:00 cabe exatamente até o fechamento");
+        assertFalse(slot1730.disponivel(), "17:30 às 19:30 ultrapassa fechamento às 19:00");
+        assertEquals("FORA_EXPEDIENTE", slot1730.status());
+        assertTrue(slot1730.motivo().contains("19:00"));
+        assertFalse(slot1800.disponivel());
+        assertEquals("FORA_EXPEDIENTE", slot1800.status());
+    }
 }

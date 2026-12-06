@@ -19,7 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -37,6 +39,9 @@ public class AgendamentoService {
     private final DisponibilidadeService disponibilidadeService;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+    private static final ZoneId ZONA_BRASIL = ZoneId.of("America/Sao_Paulo");
+
+    private record IntervaloLote(Integer profissionalId, String data, LocalTime inicio, LocalTime fim) {}
 
     public AgendamentoService(
             AgendamentoRepository agendamentoRepository,
@@ -67,15 +72,51 @@ public class AgendamentoService {
 
     /**
      * Valida antecipadamente (fail-fast) as regras de negócio antes de enfileirar no RabbitMQ:
-     * data futura, cliente, serviço ativo, profissional ativo, vínculo de empresa e conflito de horário.
+     * data futura (fuso de Brasília), cliente, serviço ativo, profissional ativo, vínculo de empresa e conflito de horário.
      */
     @Transactional(readOnly = true)
     public void validarDisponibilidadeParaEnfileiramento(String emailCliente, CriarAgendamentoRequestDTO dto) {
+        validarItemEObterIntervalo(emailCliente, dto);
+    }
+
+    /**
+     * Valida atomicamente um lote de agendamentos sequenciais (múltiplos serviços) antes de enfileirar o 1º item,
+     * impedindo reservas parciais caso qualquer serviço da sequência conflite com agenda, bloqueio, intervalo ou fechamento.
+     */
+    @Transactional(readOnly = true)
+    public void validarLoteParaEnfileiramento(String emailCliente, List<CriarAgendamentoRequestDTO> itens) {
+        if (itens == null || itens.isEmpty()) {
+            throw new IllegalArgumentException("Informe ao menos um agendamento para validação.");
+        }
+
+        List<IntervaloLote> intervalosLote = new ArrayList<>();
+        for (CriarAgendamentoRequestDTO item : itens) {
+            if (item == null || item.servicoId() == null || item.profissionalId() == null
+                    || item.data() == null || item.data().isBlank()
+                    || item.horarioInicio() == null || item.horarioInicio().isBlank()) {
+                throw new IllegalArgumentException("Todos os itens do agendamento precisam informar serviço, profissional, data e horário.");
+            }
+
+            IntervaloLote atual = validarItemEObterIntervalo(emailCliente, item);
+
+            for (IntervaloLote anterior : intervalosLote) {
+                boolean mesmoProfissional = anterior.profissionalId().equals(atual.profissionalId());
+                boolean mesmaData = anterior.data().equals(atual.data());
+                boolean sobrepoe = atual.inicio().isBefore(anterior.fim()) && atual.fim().isAfter(anterior.inicio());
+                if (mesmoProfissional && mesmaData && sobrepoe) {
+                    throw new IllegalArgumentException("Os serviços selecionados possuem sobreposição de horário entre si.");
+                }
+            }
+            intervalosLote.add(atual);
+        }
+    }
+
+    private IntervaloLote validarItemEObterIntervalo(String emailCliente, CriarAgendamentoRequestDTO dto) {
         LocalDate dataAgendamento = LocalDate.parse(dto.data());
         LocalTime horarioInicio = LocalTime.parse(dto.horarioInicio(), TIME_FORMATTER);
         LocalDateTime dataHoraCompleta = LocalDateTime.of(dataAgendamento, horarioInicio);
 
-        if (dataHoraCompleta.isBefore(LocalDateTime.now())) {
+        if (dataHoraCompleta.isBefore(LocalDateTime.now(ZONA_BRASIL))) {
             throw new IllegalArgumentException("A data e horário do agendamento devem ser futuros.");
         }
 
@@ -108,6 +149,9 @@ public class AgendamentoService {
                 ? servico.getDuracaoMinutos()
                 : 60;
         LocalTime horarioFim = horarioInicio.plusMinutes(duracaoMinutos);
+        if (!horarioFim.isAfter(horarioInicio)) {
+            throw new IllegalArgumentException("A duração do serviço ultrapassa o limite do dia.");
+        }
         String horarioFimStr = horarioFim.format(TIME_FORMATTER);
 
         if (disponibilidadeService != null) {
@@ -134,6 +178,8 @@ public class AgendamentoService {
         if (temConflito) {
             throw new IllegalArgumentException("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário.");
         }
+
+        return new IntervaloLote(profissional.getId(), dto.data(), horarioInicio, horarioFim);
     }
 
     /**
@@ -141,12 +187,12 @@ public class AgendamentoService {
      */
     @Transactional
     public AgendamentoResponseDTO criarAgendamento(String emailCliente, CriarAgendamentoRequestDTO dto) {
-        // 1. Valida data e horário no passado
+        // 1. Valida data e horário no passado (fuso de Brasília)
         LocalDate dataAgendamento = LocalDate.parse(dto.data());
         LocalTime horarioInicio = LocalTime.parse(dto.horarioInicio(), TIME_FORMATTER);
         LocalDateTime dataHoraCompleta = LocalDateTime.of(dataAgendamento, horarioInicio);
 
-        if (dataHoraCompleta.isBefore(LocalDateTime.now())) {
+        if (dataHoraCompleta.isBefore(LocalDateTime.now(ZONA_BRASIL))) {
             throw new IllegalArgumentException("A data e horário do agendamento devem ser futuros.");
         }
 
@@ -185,6 +231,9 @@ public class AgendamentoService {
                 ? servico.getDuracaoMinutos()
                 : 60;
         LocalTime horarioFim = horarioInicio.plusMinutes(duracaoMinutos);
+        if (!horarioFim.isAfter(horarioInicio)) {
+            throw new IllegalArgumentException("A duração do serviço ultrapassa o limite do dia.");
+        }
         String horarioFimStr = horarioFim.format(TIME_FORMATTER);
 
         // 7.1 Valida horário de funcionamento e bloqueios cadastrados pela gestão web
@@ -241,8 +290,8 @@ public class AgendamentoService {
         agendamento.setObservacoes(dto.observacoes() != null ? dto.observacoes().trim() : "");
         agendamento.setStatus("Aguardando Pagamento");
 
-        // Timestamps de auditoria
-        String agora = LocalDateTime.now().toString();
+        // Timestamps de auditoria (fuso de Brasília)
+        String agora = LocalDateTime.now(ZONA_BRASIL).toString();
         agendamento.setCriadoEm(agora);
         agendamento.setAtualizadoEm(agora);
         agendamento.setCanceladoEm(null);

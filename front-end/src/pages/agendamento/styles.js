@@ -74,7 +74,7 @@ export const styles = StyleSheet.create({
     flex: 1,
   },
   openBadge: {
-    backgroundColor: theme.colors.primaryLight,
+    backgroundColor: '#DCFCE7',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 10,
@@ -82,7 +82,18 @@ export const styles = StyleSheet.create({
   openBadgeText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: theme.colors.primary,
+    color: '#15803D',
+  },
+  closedBadge: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  closedBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#DC2626',
   },
 
   // Card de Serviços Prestados
@@ -337,6 +348,56 @@ export const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: '#B91C1C',
+  },
+  operatingHoursInfo: {
+    fontSize: 12,
+    color: theme.colors.textSecondary,
+    marginBottom: 8,
+  },
+  infoPromptBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFF5F8',
+    borderWidth: 1,
+    borderColor: '#FBCFE8',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 16,
+  },
+  infoPromptText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: '#6B7280',
+  },
+  errorRetryContainer: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 16,
+    gap: 10,
+  },
+  errorRetryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  retryButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: theme.colors.white,
   },
 
   // Campo de Observações

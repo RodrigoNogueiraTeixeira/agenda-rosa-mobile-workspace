@@ -5,19 +5,24 @@ import com.agendarosa.dto.ProfissionalResponseDTO;
 import com.agendarosa.dto.ServicoDestaqueDTO;
 import com.agendarosa.model.Estabelecimento;
 import com.agendarosa.model.EstabelecimentoTipo;
+import com.agendarosa.model.HorarioFuncionamento;
 import com.agendarosa.model.Profissional;
 import com.agendarosa.model.Servico;
 import com.agendarosa.repository.EstabelecimentoRepository;
 import com.agendarosa.repository.EstabelecimentoTipoRepository;
+import com.agendarosa.repository.HorarioFuncionamentoRepository;
 import com.agendarosa.repository.ProfissionalRepository;
 import com.agendarosa.repository.ServicoRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -26,26 +31,38 @@ import java.util.stream.Collectors;
 @Service
 public class EstabelecimentoService {
 
+    private static final ZoneId ZONA_BRASIL = ZoneId.of("America/Sao_Paulo");
+
     private final EstabelecimentoRepository estabelecimentoRepository;
     private final EstabelecimentoTipoRepository estabelecimentoTipoRepository;
     private final ServicoRepository servicoRepository;
     private final ProfissionalRepository profissionalRepository;
+    private final HorarioFuncionamentoRepository horarioFuncionamentoRepository;
 
     public EstabelecimentoService(EstabelecimentoRepository estabelecimentoRepository,
                                   EstabelecimentoTipoRepository estabelecimentoTipoRepository,
                                   ServicoRepository servicoRepository) {
-        this(estabelecimentoRepository, estabelecimentoTipoRepository, servicoRepository, null);
+        this(estabelecimentoRepository, estabelecimentoTipoRepository, servicoRepository, null, null);
+    }
+
+    public EstabelecimentoService(EstabelecimentoRepository estabelecimentoRepository,
+                                  EstabelecimentoTipoRepository estabelecimentoTipoRepository,
+                                  ServicoRepository servicoRepository,
+                                  ProfissionalRepository profissionalRepository) {
+        this(estabelecimentoRepository, estabelecimentoTipoRepository, servicoRepository, profissionalRepository, null);
     }
 
     @Autowired
     public EstabelecimentoService(EstabelecimentoRepository estabelecimentoRepository,
                                   EstabelecimentoTipoRepository estabelecimentoTipoRepository,
                                   ServicoRepository servicoRepository,
-                                  @Autowired(required = false) ProfissionalRepository profissionalRepository) {
+                                  @Autowired(required = false) ProfissionalRepository profissionalRepository,
+                                  @Autowired(required = false) HorarioFuncionamentoRepository horarioFuncionamentoRepository) {
         this.estabelecimentoRepository = estabelecimentoRepository;
         this.estabelecimentoTipoRepository = estabelecimentoTipoRepository;
         this.servicoRepository = servicoRepository;
         this.profissionalRepository = profissionalRepository;
+        this.horarioFuncionamentoRepository = horarioFuncionamentoRepository;
     }
 
     /**
@@ -93,7 +110,24 @@ public class EstabelecimentoService {
                 .stream()
                 .collect(Collectors.groupingBy(Servico::getEstabelecimentoId));
 
-        // Monta os DTOs enriquecidos com até 3 serviços em destaque cada
+        // Busca em lote os horários de funcionamento cadastrados na gestão web
+        Map<Integer, List<HorarioFuncionamento>> horariosPorEmpresa = Collections.emptyMap();
+        if (horarioFuncionamentoRepository != null) {
+            List<Integer> empresaIds = estabelecimentos.stream()
+                    .map(e -> e.getEmpresaId() != null ? e.getEmpresaId() : e.getId())
+                    .filter(id -> id != null)
+                    .distinct()
+                    .toList();
+            if (!empresaIds.isEmpty()) {
+                horariosPorEmpresa = horarioFuncionamentoRepository.findByEmpresaIdIn(empresaIds)
+                        .stream()
+                        .collect(Collectors.groupingBy(HorarioFuncionamento::getEmpresaId));
+            }
+        }
+
+        final Map<Integer, List<HorarioFuncionamento>> horariosMapa = horariosPorEmpresa;
+
+        // Monta os DTOs enriquecidos com até 3 serviços em destaque cada e o horário real de hoje
         return estabelecimentos.stream().map(e -> {
             List<String> tipos = tiposPorLoja.getOrDefault(e.getId(), Collections.emptyList());
 
@@ -109,6 +143,9 @@ public class EstabelecimentoService {
                     ))
                     .toList();
 
+            Integer empresaIdAlvo = e.getEmpresaId() != null ? e.getEmpresaId() : e.getId();
+            String horarioHoje = montarResumoHorarioHoje(horariosMapa.get(empresaIdAlvo));
+
             return new EstabelecimentoCardResponseDTO(
                     e.getId(),
                     e.getNome(),
@@ -120,7 +157,8 @@ public class EstabelecimentoService {
                     e.getLatitude(),
                     e.getLongitude(),
                     tipos,
-                    servicosDestaque
+                    servicosDestaque,
+                    horarioHoje
             );
         }).toList();
     }
@@ -176,6 +214,14 @@ public class EstabelecimentoService {
                 ))
                 .toList();
 
+        String horarioHoje = null;
+        if (horarioFuncionamentoRepository != null) {
+            Integer empresaIdAlvo = e.getEmpresaId() != null ? e.getEmpresaId() : e.getId();
+            if (empresaIdAlvo != null) {
+                horarioHoje = montarResumoHorarioHoje(horarioFuncionamentoRepository.findByEmpresaId(empresaIdAlvo));
+            }
+        }
+
         return new EstabelecimentoCardResponseDTO(
                 e.getId(),
                 e.getNome(),
@@ -187,7 +233,8 @@ public class EstabelecimentoService {
                 e.getLatitude(),
                 e.getLongitude(),
                 tipos,
-                servicosDestaque
+                servicosDestaque,
+                horarioHoje
         );
     }
 
@@ -212,7 +259,8 @@ public class EstabelecimentoService {
     }
 
     /**
-     * Lista os profissionais ativos vinculados ao estabelecimento informado.
+     * Lista os profissionais ativos vinculados exclusivamente ao estabelecimento/empresa informada.
+     * Nunca mistura profissionais de outras empresas como fallback.
      */
     @Transactional(readOnly = true)
     public List<ProfissionalResponseDTO> listarProfissionaisPorEstabelecimento(Integer estabelecimentoId) {
@@ -223,19 +271,12 @@ public class EstabelecimentoService {
             return Collections.emptyList();
         }
 
-        List<Profissional> profissionais = Collections.emptyList();
-
-        if (e.getEmpresaId() != null) {
-            profissionais = profissionalRepository.findByEmpresaIdAndAtivo(e.getEmpresaId(), 1);
+        Integer empresaIdAlvo = e.getEmpresaId() != null ? e.getEmpresaId() : e.getId();
+        if (empresaIdAlvo == null) {
+            return Collections.emptyList();
         }
 
-        if (profissionais.isEmpty()) {
-            profissionais = profissionalRepository.findByEmpresaIdAndAtivo(e.getId(), 1);
-        }
-
-        if (profissionais.isEmpty()) {
-            profissionais = profissionalRepository.findByAtivoOrderByNomeAsc(1);
-        }
+        List<Profissional> profissionais = profissionalRepository.findByEmpresaIdAndAtivo(empresaIdAlvo, 1);
 
         return profissionais.stream()
                 .map(this::toProfissionalDTO)
@@ -268,6 +309,37 @@ public class EstabelecimentoService {
                 p.getTelefone(),
                 p.getEmail()
         );
+    }
+
+    /**
+     * Resume o status de funcionamento real da loja para o dia de hoje (fuso de Brasília).
+     * Retorna null se a loja ainda não configurou a tabela horarios_funcionamento.
+     */
+    private String montarResumoHorarioHoje(List<HorarioFuncionamento> horariosLoja) {
+        if (horariosLoja == null || horariosLoja.isEmpty()) {
+            return null;
+        }
+        LocalDate hoje = LocalDate.now(ZONA_BRASIL);
+        int valorIso = hoje.getDayOfWeek().getValue();
+        int diaSemana = valorIso == 7 ? 0 : valorIso;
+
+        Optional<HorarioFuncionamento> horarioHojeOpt = horariosLoja.stream()
+                .filter(h -> h.getDiaSemana() != null && h.getDiaSemana() == diaSemana)
+                .findFirst();
+
+        if (horarioHojeOpt.isEmpty() || horarioHojeOpt.get().getAbre() == null || horarioHojeOpt.get().getAbre() == 0) {
+            return "Fechado hoje";
+        }
+
+        String fechamento = horarioHojeOpt.get().getHorarioFechamento();
+        if (fechamento != null && !fechamento.isBlank()) {
+            String limpo = fechamento.trim();
+            if (limpo.length() > 5 && limpo.indexOf(':') > 0) {
+                limpo = limpo.substring(0, 5);
+            }
+            return "Aberto hoje\naté " + limpo;
+        }
+        return "Aberto hoje";
     }
 
     private String normalizar(String valor) {

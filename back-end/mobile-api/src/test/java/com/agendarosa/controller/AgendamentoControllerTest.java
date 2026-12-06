@@ -222,4 +222,46 @@ class AgendamentoControllerTest {
                 .andExpect(jsonPath("$.status").value("Cancelado"))
                 .andExpect(jsonPath("$.reembolsado").value(true));
     }
+
+    @Test
+    @DisplayName("POST /api/v1/agendamentos/validar-lote deve retornar 200 OK quando todos os serviços sequenciais estão livres")
+    void deveValidarLoteAgendamentosComSucesso() throws Exception {
+        String dataFutura = LocalDate.now().plusDays(5).toString();
+        List<CriarAgendamentoRequestDTO> lote = List.of(
+                new CriarAgendamentoRequestDTO(10, 5, dataFutura, "09:00", ""),
+                new CriarAgendamentoRequestDTO(11, 5, dataFutura, "11:00", "")
+        );
+        Authentication auth = new UsernamePasswordAuthenticationToken("digo@exemplo.com", null);
+
+        doNothing().when(agendamentoService).validarLoteParaEnfileiramento(eq("digo@exemplo.com"), any());
+
+        mockMvc.perform(post("/api/v1/agendamentos/validar-lote")
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(lote)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valido").value(true))
+                .andExpect(jsonPath("$.quantidade").value(2));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/agendamentos/validar-lote deve retornar 409 Conflict se algum item do lote conflitar")
+    void deveRejeitarLoteComConflito() throws Exception {
+        String dataFutura = LocalDate.now().plusDays(5).toString();
+        List<CriarAgendamentoRequestDTO> lote = List.of(
+                new CriarAgendamentoRequestDTO(10, 5, dataFutura, "09:00", ""),
+                new CriarAgendamentoRequestDTO(11, 5, dataFutura, "10:00", "")
+        );
+        Authentication auth = new UsernamePasswordAuthenticationToken("digo@exemplo.com", null);
+
+        doThrow(new IllegalArgumentException("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário."))
+                .when(agendamentoService).validarLoteParaEnfileiramento(eq("digo@exemplo.com"), any());
+
+        mockMvc.perform(post("/api/v1/agendamentos/validar-lote")
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(lote)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.mensagem").value("O profissional já possui um agendamento neste horário. Por favor, escolha outro horário."));
+    }
 }

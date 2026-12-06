@@ -17,5 +17,22 @@ public record EstabelecimentoCardResponseDTO(
     Double latitude,
     Double longitude,
     List<String> tipos,
-    List<ServicoDestaqueDTO> servicosDestaque
-) {}
+    List<ServicoDestaqueDTO> servicosDestaque,
+    String horarioHoje
+) {
+    public EstabelecimentoCardResponseDTO(
+        Integer id,
+        String nome,
+        String cidade,
+        String bairro,
+        String endereco,
+        String cep,
+        String logoUrl,
+        Double latitude,
+        Double longitude,
+        List<String> tipos,
+        List<ServicoDestaqueDTO> servicosDestaque
+    ) {
+        this(id, nome, cidade, bairro, endereco, cep, logoUrl, latitude, longitude, tipos, servicosDestaque, null);
+    }
+}

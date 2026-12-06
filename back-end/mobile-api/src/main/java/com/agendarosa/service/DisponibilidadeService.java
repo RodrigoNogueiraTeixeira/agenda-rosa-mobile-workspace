@@ -223,8 +223,9 @@ public class DisponibilidadeService {
         LocalDateTime agora = LocalDateTime.now(ZONA_BRASIL);
 
         LocalTime cursor = abertura;
-        while (!cursor.plusMinutes(duracaoMinutos).isAfter(fechamento)) {
+        while (cursor.isBefore(fechamento)) {
             LocalTime slotFim = cursor.plusMinutes(duracaoMinutos);
+            boolean ultrapassaFechamento = !slotFim.isAfter(cursor) || slotFim.isAfter(fechamento);
             String horarioStr = cursor.format(TIME_FORMATTER);
 
             String status = "DISPONIVEL";
@@ -235,6 +236,10 @@ public class DisponibilidadeService {
                 disponivel = false;
                 status = "PASSADO";
                 motivo = "Horário já passou";
+            } else if (ultrapassaFechamento) {
+                disponivel = false;
+                status = "FORA_EXPEDIENTE";
+                motivo = "Ultrapassa o horário de fechamento (" + fechamento.format(TIME_FORMATTER) + ")";
             } else if (intervaloInicio != null && intervaloFim != null
                     && sobrepoe(cursor, slotFim, intervaloInicio, intervaloFim)) {
                 disponivel = false;
@@ -301,6 +306,8 @@ public class DisponibilidadeService {
                 true,
                 abertura.format(TIME_FORMATTER),
                 fechamento.format(TIME_FORMATTER),
+                intervaloInicio != null ? intervaloInicio.format(TIME_FORMATTER) : null,
+                intervaloFim != null ? intervaloFim.format(TIME_FORMATTER) : null,
                 mensagem,
                 slots
         );
@@ -340,7 +347,7 @@ public class DisponibilidadeService {
             LocalTime abertura = parseHorarioSeguro(hf.getHorarioAbertura(), ABERTURA_PADRAO);
             LocalTime fechamento = parseHorarioSeguro(hf.getHorarioFechamento(), FECHAMENTO_PADRAO);
 
-            if (horarioInicio.isBefore(abertura) || horarioFim.isAfter(fechamento)) {
+            if (horarioInicio.isBefore(abertura) || !horarioFim.isAfter(horarioInicio) || horarioFim.isAfter(fechamento)) {
                 throw new IllegalArgumentException(
                         "Horário fora do funcionamento da loja (" + abertura.format(TIME_FORMATTER)
                                 + " às " + fechamento.format(TIME_FORMATTER) + ")."

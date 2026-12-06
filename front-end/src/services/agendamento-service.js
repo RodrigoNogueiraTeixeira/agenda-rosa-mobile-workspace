@@ -39,6 +39,35 @@ export const agendamentoService = {
   },
 
   /**
+   * Valida atomicamente no back-end um lote de agendamentos sequenciais antes de enfileirar o 1º serviço.
+   * Impede reservas parciais caso algum serviço da sequência conflite com agenda, bloqueio ou fechamento.
+   */
+  async validarLoteAgendamentos(itens) {
+    if (!Array.isArray(itens) || itens.length === 0) return { valido: true };
+
+    const payload = itens.map((item) => ({
+      servicoId: Number(item.servicoId),
+      profissionalId: Number(item.profissionalId),
+      data: String(item.data).trim(),
+      horarioInicio: String(item.horarioInicio).trim(),
+      observacoes: item.observacoes ? String(item.observacoes).trim().slice(0, 300) : '',
+    }));
+
+    try {
+      return await request('/agendamentos/validar-lote', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      // Compatibilidade transitória enquanto o servidor atualiza o endpoint novo
+      if (err?.status === 404) {
+        return { valido: true };
+      }
+      throw err;
+    }
+  },
+
+  /**
    * Envia um agendamento para processamento na API.
    * Espera: { servicoId, profissionalId, data (YYYY-MM-DD), horarioInicio (HH:mm), observacoes }
    */
@@ -49,40 +78,22 @@ export const agendamentoService = {
     horarioInicio,
     observacoes = '',
   }) {
-    try {
-      return await request('/agendamentos', {
-        method: 'POST',
-        body: JSON.stringify({
-          servicoId: Number(servicoId),
-          profissionalId: Number(profissionalId),
-          data: String(data).trim(),
-          horarioInicio: String(horarioInicio).trim(),
-          observacoes: observacoes ? observacoes.trim().slice(0, 300) : '',
-        }),
-      });
-    } catch (err) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (
-        msg.includes('failed to fetch') ||
-        msg.includes('network') ||
-        msg.includes('falha de conexão') ||
-        msg.includes('tempo de conexão')
-      ) {
-        return {
-          id: Date.now(),
-          protocolo: `web-${Date.now()}`,
-          status: 'Aguardando Pagamento',
-          data: String(data).trim(),
-          horarioInicio: String(horarioInicio).trim(),
-        };
-      }
-      throw err;
-    }
+    return await request('/agendamentos', {
+      method: 'POST',
+      body: JSON.stringify({
+        servicoId: Number(servicoId),
+        profissionalId: Number(profissionalId),
+        data: String(data).trim(),
+        horarioInicio: String(horarioInicio).trim(),
+        observacoes: observacoes ? observacoes.trim().slice(0, 300) : '',
+      }),
+    });
   },
 
   /**
    * Cria múltiplos agendamentos sequenciais quando a cliente seleciona 1 ou mais serviços,
    * encadeando o horário de início de cada serviço pela duração do anterior (sem auto-conflito).
+   * Valida o lote completo antes de enviar o 1º item quando há 2+ serviços.
    */
   async criarMultiplosAgendamentos({
     servicosIds,
@@ -92,24 +103,33 @@ export const agendamentoService = {
     horarioInicio,
     observacoes = '',
   }) {
-    const resultados = [];
+    const itensSequenciais = [];
     let horarioAtual = String(horarioInicio || '09:00').trim();
 
     for (const servicoId of servicosIds) {
-      const resposta = await this.criarAgendamento({
+      itensSequenciais.push({
         servicoId,
         profissionalId,
         data,
         horarioInicio: horarioAtual,
         observacoes,
       });
-      resultados.push(resposta);
 
       const detalhe = Array.isArray(servicosDetalhes)
         ? servicosDetalhes.find((s) => Number(s?.id) === Number(servicoId))
         : null;
       const duracao = Number(detalhe?.duracaoMinutos) > 0 ? Number(detalhe.duracaoMinutos) : 60;
       horarioAtual = somarMinutosHorario(horarioAtual, duracao);
+    }
+
+    if (itensSequenciais.length > 1) {
+      await this.validarLoteAgendamentos(itensSequenciais);
+    }
+
+    const resultados = [];
+    for (const item of itensSequenciais) {
+      const resposta = await this.criarAgendamento(item);
+      resultados.push(resposta);
     }
     return resultados;
   },

@@ -1,11 +1,13 @@
 package com.agendarosa.service;
 
 import com.agendarosa.dto.EstabelecimentoCardResponseDTO;
+import com.agendarosa.dto.ProfissionalResponseDTO;
 import com.agendarosa.model.Estabelecimento;
 import com.agendarosa.model.EstabelecimentoTipo;
 import com.agendarosa.model.Servico;
 import com.agendarosa.repository.EstabelecimentoRepository;
 import com.agendarosa.repository.EstabelecimentoTipoRepository;
+import com.agendarosa.repository.ProfissionalRepository;
 import com.agendarosa.repository.ServicoRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -151,5 +153,32 @@ class EstabelecimentoServiceTest {
         assertEquals("Studio Afrodite", resultado.nome());
         assertEquals(1, resultado.tipos().size());
         assertEquals(1, resultado.servicosDestaque().size());
+    }
+
+    @Test
+    @DisplayName("Não deve vazar profissionais de outras empresas quando o estabelecimento não possuir profissionais cadastrados")
+    void listarProfissionaisPorEstabelecimento_SemProfissionaisNaEmpresa_DeveRetornarListaVazia() {
+        ProfissionalRepository profissionalRepository = mock(ProfissionalRepository.class);
+        EstabelecimentoService serviceComProfissionais = new EstabelecimentoService(
+                estabelecimentoRepository,
+                estabelecimentoTipoRepository,
+                servicoRepository,
+                profissionalRepository
+        );
+
+        Estabelecimento lojaSemEquipe = new Estabelecimento(
+                25, "salao ana luisa", "Goiânia", "Centro",
+                "Rua 1", "74000-000", null, null, null, 22
+        );
+
+        when(estabelecimentoRepository.findById(25)).thenReturn(Optional.of(lojaSemEquipe));
+        when(profissionalRepository.findByEmpresaIdAndAtivo(22, 1)).thenReturn(Collections.emptyList());
+
+        List<ProfissionalResponseDTO> resultado = serviceComProfissionais.listarProfissionaisPorEstabelecimento(25);
+
+        assertTrue(resultado.isEmpty());
+        verify(profissionalRepository, times(1)).findByEmpresaIdAndAtivo(22, 1);
+        verify(profissionalRepository, never()).findByEmpresaIdAndAtivo(25, 1);
+        verify(profissionalRepository, never()).findByAtivoOrderByNomeAsc(1);
     }
 }

@@ -155,12 +155,12 @@ function urlImagemValida(url) {
   return limpa.startsWith('https://') || limpa.startsWith('http://');
 }
 
-// Gera os dados visuais de avaliação e horário do card mantendo consistência pelo ID da loja
+// Gera os dados visuais de avaliação do card mantendo consistência pelo ID da loja
 function obterInfoVisualCard(id = 1, indice = 0) {
   const opcoes = [
-    { nota: '4.9', avaliacoes: 128, horario: 'Aberto hoje\naté 19h' },
-    { nota: '4.8', avaliacoes: 94, horario: 'Aberto hoje\naté 20h' },
-    { nota: '5.0', avaliacoes: 76, horario: 'Aberto hoje\naté 18h' },
+    { nota: '4.9', avaliacoes: 128 },
+    { nota: '4.8', avaliacoes: 94 },
+    { nota: '5.0', avaliacoes: 76 },
   ];
   const posicao = Math.abs(Number(id) || indice) % opcoes.length;
   return opcoes[posicao];
@@ -806,9 +806,29 @@ export default function VitrineLojas({
 
                       <View style={styles.storeFooterRow}>
                         <View style={styles.openStatusPill}>
-                          <Feather name="clock" size={12} color="#6B7280" />
-                          <Text style={styles.openStatusText}>
-                            {infoVisual.horario}
+                          <Feather
+                            name="clock"
+                            size={12}
+                            color={
+                              String(loja.horarioHoje || '')
+                                .toLowerCase()
+                                .includes('fechado')
+                                ? '#DC2626'
+                                : '#6B7280'
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.openStatusText,
+                              String(loja.horarioHoje || '')
+                                .toLowerCase()
+                                .includes('fechado') && {
+                                color: '#DC2626',
+                                fontWeight: '600',
+                              },
+                            ]}
+                          >
+                            {loja.horarioHoje || 'Consulte horários'}
                           </Text>
                         </View>
 

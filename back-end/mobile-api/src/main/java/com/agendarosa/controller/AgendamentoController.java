@@ -17,8 +17,10 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -35,6 +37,7 @@ public class AgendamentoController {
     private final PagamentoService pagamentoService;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+    private static final ZoneId ZONA_BRASIL = ZoneId.of("America/Sao_Paulo");
 
     public AgendamentoController(
             AgendamentoProducer agendamentoProducer,
@@ -63,7 +66,7 @@ public class AgendamentoController {
         LocalTime horarioInicio = LocalTime.parse(dto.horarioInicio(), TIME_FORMATTER);
         LocalDateTime dataHoraCompleta = LocalDateTime.of(dataAgendamento, horarioInicio);
 
-        if (dataHoraCompleta.isBefore(LocalDateTime.now())) {
+        if (dataHoraCompleta.isBefore(LocalDateTime.now(ZONA_BRASIL))) {
             throw new IllegalArgumentException("A data e horário do agendamento devem ser futuros.");
         }
 
@@ -71,7 +74,7 @@ public class AgendamentoController {
         agendamentoService.validarDisponibilidadeParaEnfileiramento(emailCliente, dto);
 
         String protocolo = UUID.randomUUID().toString();
-        String agora = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        String agora = LocalDateTime.now(ZONA_BRASIL).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
 
         AgendamentoMensagemDTO mensagem = new AgendamentoMensagemDTO(
                 protocolo,
@@ -93,6 +96,23 @@ public class AgendamentoController {
         );
 
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(resposta);
+    }
+
+    /**
+     * Valida em lote (sem persistir nem enfileirar) uma sequência de agendamentos de múltiplos serviços.
+     * Evita reservas parciais quando o 1º serviço está livre mas algum serviço seguinte conflita.
+     */
+    @PostMapping("/validar-lote")
+    public ResponseEntity<Map<String, Object>> validarLoteAgendamentos(
+            Authentication authentication,
+            @RequestBody List<CriarAgendamentoRequestDTO> itens
+    ) {
+        String emailCliente = authentication.getName();
+        agendamentoService.validarLoteParaEnfileiramento(emailCliente, itens);
+        return ResponseEntity.ok(Map.of(
+                "valido", true,
+                "quantidade", itens != null ? itens.size() : 0
+        ));
     }
 
     /**

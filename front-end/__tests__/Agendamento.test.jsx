@@ -172,14 +172,48 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     );
   });
 
-  it('marca horários ocupados e bloqueados como indisponíveis e exibe a contagem correta de livres', async () => {
+  it('exige selecionar um profissional antes de exibir horários clicáveis e marca ocupados/bloqueados com rótulo visível', async () => {
+    estabelecimentoService.consultarHorariosDisponiveis.mockResolvedValue({
+      data: '2026-12-15',
+      aberto: true,
+      horarioAbertura: '09:00',
+      horarioFechamento: '19:00',
+      intervaloInicio: '12:00',
+      intervaloFim: '13:00',
+      mensagem: '2 horários livres',
+      horarios: [
+        { horario: '09:00', disponivel: false, status: 'OCUPADO', motivo: 'Horário já reservado' },
+        { horario: '10:30', disponivel: false, status: 'BLOQUEADO', motivo: 'Reunião' },
+        { horario: '14:00', disponivel: true, status: 'DISPONIVEL', motivo: null },
+        { horario: '16:30', disponivel: true, status: 'DISPONIVEL', motivo: null },
+        { horario: '18:30', disponivel: false, status: 'FORA_EXPEDIENTE', motivo: 'Ultrapassa fechamento' },
+      ],
+    });
+
     await render(<Agendamento loja={LOJA_EXEMPLO} />);
 
     await waitFor(() => {
       expect(screen.getByText('Microblading Fio a Fio')).toBeTruthy();
     });
 
-    // Avança para uma data futura no calendário para que 14:00 e 16:30 estejam no futuro independente do relógio
+    // Antes de selecionar um profissional, exibe aviso claro e não exibe horários clicáveis
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Selecione um profissional acima para ver os horários disponíveis e ocupados.'
+        )
+      ).toBeTruthy();
+    });
+    expect(screen.queryByLabelText('Selecionar horário 14:00')).toBeNull();
+    expect(
+      screen.getByText('Funcionamento: 09:00 às 19:00 • Intervalo: 12:00 às 13:00')
+    ).toBeTruthy();
+
+    // Seleciona um profissional e avança para data futura no calendário
+    await fireEvent.press(screen.getByText('Selecione um profissional'));
+    await fireEvent.press(
+      screen.getByText('Camila Rocha (Especialista Sobrancelhas)')
+    );
     await fireEvent.press(screen.getByLabelText('Selecionar data do agendamento'));
     await fireEvent.press(screen.getByLabelText('Próximo mês'));
     await fireEvent.press(screen.getByText('15'));
@@ -190,16 +224,23 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
 
     const slotOcupado = screen.getByLabelText('Horário 09:00 indisponível');
     const slotBloqueado = screen.getByLabelText('Horário 10:30 indisponível');
+    const slotFechamento = screen.getByLabelText('Horário 18:30 indisponível');
     const slotLivre = screen.getByLabelText('Selecionar horário 14:00');
 
     expect(slotOcupado.props.accessibilityState?.disabled).toBe(true);
     expect(slotBloqueado.props.accessibilityState?.disabled).toBe(true);
+    expect(slotFechamento.props.accessibilityState?.disabled).toBe(true);
     expect(slotLivre.props.accessibilityState?.disabled).toBe(false);
+
+    // Exibe rótulos visuais de motivo dentro dos botões vermelhos
+    expect(screen.getByText('Ocupado')).toBeTruthy();
+    expect(screen.getByText('Bloqueado')).toBeTruthy();
+    expect(screen.getByText('Fechamento')).toBeTruthy();
   });
 
   it('impede confirmar agendamento de 3 horas (09:00-12:00) se 10:00 ficou ocupado na revalidação pré-envio', async () => {
     estabelecimentoService.consultarHorariosDisponiveis.mockResolvedValue({
-      data: '2026-12-07',
+      data: '2027-01-15',
       aberto: true,
       horarioAbertura: '09:00',
       horarioFechamento: '19:00',
@@ -216,8 +257,20 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
       expect(screen.getByText('Microblading Fio a Fio')).toBeTruthy();
     });
 
-    // Marca segundo serviço (120 + 60 = 180 min = 3 horas)
+    // Marca os dois serviços (120 + 60 = 180 min = 3 horas)
+    await fireEvent.press(screen.getByText('Microblading Fio a Fio'));
     await fireEvent.press(screen.getByText('Corte Moderno e Escova'));
+
+    // Seleciona profissional
+    await fireEvent.press(screen.getByText('Selecione um profissional'));
+    await fireEvent.press(
+      screen.getByText('Camila Rocha (Especialista Sobrancelhas)')
+    );
+
+    // Seleciona data futura no calendário para que 09:00 esteja no futuro
+    await fireEvent.press(screen.getByLabelText('Selecionar data do agendamento'));
+    await fireEvent.press(screen.getByLabelText('Próximo mês'));
+    await fireEvent.press(screen.getByText('15'));
 
     await waitFor(() => {
       expect(screen.getByText('Horário disponível (180 min)')).toBeTruthy();
@@ -228,7 +281,7 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
 
     // Na revalidação atômica pré-envio, o back-end indica que 09:00 (09:00-12:00) agora conflita com 10:00
     estabelecimentoService.consultarHorariosDisponiveis.mockResolvedValueOnce({
-      data: '2026-12-07',
+      data: '2027-01-15',
       aberto: true,
       horarioAbertura: '09:00',
       horarioFechamento: '19:00',
@@ -249,5 +302,33 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     });
 
     expect(agendamentoService.criarMultiplosAgendamentos).not.toHaveBeenCalled();
+  });
+
+  it('exibe aviso claro quando o estabelecimento não tem profissionais cadastrados em vez de usar profissionais fictícios', async () => {
+    estabelecimentoService.listarProfissionaisPorEstabelecimento.mockResolvedValueOnce([]);
+
+    await render(<Agendamento loja={LOJA_EXEMPLO} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Este estabelecimento ainda não possui profissionais cadastrados para agendamento.'
+        )
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText('Selecione um profissional')).toBeNull();
+  });
+
+  it('exibe estado de erro com botão Tentar novamente quando a consulta de horários falha na API', async () => {
+    estabelecimentoService.consultarHorariosDisponiveis.mockRejectedValueOnce(
+      new Error('Falha de conexão com o servidor')
+    );
+
+    await render(<Agendamento loja={LOJA_EXEMPLO} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Falha de conexão com o servidor')).toBeTruthy();
+      expect(screen.getByText('Tentar novamente')).toBeTruthy();
+    });
   });
 });

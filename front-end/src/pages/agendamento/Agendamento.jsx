@@ -19,34 +19,42 @@ import { estabelecimentoService } from '../../services/estabelecimento-service';
 import { agendamentoService } from '../../services/agendamento-service';
 import ModalCheckoutPix from '../../components/modal-checkout-pix';
 
-// Horários livres padrão exibidos na seleção
-const HORARIOS_PADRAO = ['09:00', '10:30', '11:30', '14:00', '16:30'];
-
-// Lista padrão de profissionais caso a API não retorne profissionais para a loja
-const PROFISSIONAIS_PADRAO = [
-  {
-    id: 1,
-    nome: 'Camila Rocha',
-    especialidade: 'Especialista Sobrancelhas e Estética',
-  },
-  {
-    id: 2,
-    nome: 'Juliana Mendes',
-    especialidade: 'Cabeleireira, Corte e Escova',
-  },
-  {
-    id: 3,
-    nome: 'Fernanda Costa',
-    especialidade: 'Especialista Unhas e Manicure',
-  },
-];
-
 // Lista padrão de serviços caso a loja não tenha serviços retornados
 const SERVICOS_PADRAO = [
   { id: 1, nome: 'Microblading Fio a Fio', duracaoMinutos: 120, preco: 450.0 },
   { id: 2, nome: 'Corte Moderno e Escova', duracaoMinutos: 60, preco: 150.0 },
   { id: 3, nome: 'Hidratação Profunda Premium', duracaoMinutos: 45, preco: 120.0 },
 ];
+
+// Converte string de horário "HH:mm" (ou "H:mm") em minutos desde 00:00
+function converterHorarioParaMinutos(horarioStr) {
+  if (!horarioStr) return null;
+  const partes = String(horarioStr).trim().split(':');
+  if (partes.length < 2) return null;
+  const hh = Number(partes[0]);
+  const mm = Number(partes[1]);
+  if (Number.isNaN(hh) || Number.isNaN(mm)) return null;
+  return hh * 60 + mm;
+}
+
+// Traduz o status técnico do slot vindo da API em um rótulo curto para exibir dentro do card vermelho
+function obterRotuloStatusSlot(status) {
+  switch (String(status || '').toUpperCase()) {
+    case 'OCUPADO':
+      return 'Ocupado';
+    case 'INTERVALO':
+      return 'Intervalo';
+    case 'BLOQUEADO':
+      return 'Bloqueado';
+    case 'FORA_EXPEDIENTE':
+      return 'Fechamento';
+    case 'PASSADO':
+    case 'ENCERRADO':
+      return 'Encerrado';
+    default:
+      return 'Indisponível';
+  }
+}
 
 const NOMES_MESES = [
   'Janeiro',
@@ -221,7 +229,8 @@ export default function Agendamento({
   );
   // Inicia sem nenhum serviço, profissional ou horário pré-selecionados
   const [servicosSelecionadosIds, setServicosSelecionadosIds] = useState([]);
-  const [todosProfissionais, setTodosProfissionais] = useState(PROFISSIONAIS_PADRAO);
+  const [todosProfissionais, setTodosProfissionais] = useState([]);
+  const [erroProfissionais, setErroProfissionais] = useState(false);
   const [profissionalSelecionado, setProfissionalSelecionado] = useState(null);
   const [mostrarListaProfissionais, setMostrarListaProfissionais] = useState(false);
 
@@ -231,16 +240,17 @@ export default function Agendamento({
   const [mesCalendario, setMesCalendario] = useState(dataHoje.getMonth());
   const [anoCalendario, setAnoCalendario] = useState(dataHoje.getFullYear());
   const [calendarioVisivel, setCalendarioVisivel] = useState(false);
-  const [slotsHorarios, setSlotsHorarios] = useState(() =>
-    HORARIOS_PADRAO.map((h) => ({
-      horario: h,
-      disponivel: true,
-      status: 'DISPONIVEL',
-      motivo: null,
-    }))
-  );
+  const [slotsHorarios, setSlotsHorarios] = useState([]);
   const [lojaAberta, setLojaAberta] = useState(true);
   const [mensagemDisponibilidade, setMensagemDisponibilidade] = useState('');
+  const [horarioFuncionamentoInfo, setHorarioFuncionamentoInfo] = useState({
+    abertura: null,
+    fechamento: null,
+    intervaloInicio: null,
+    intervaloFim: null,
+  });
+  const [erroHorarios, setErroHorarios] = useState(null);
+  const [tentativaRecargaHorarios, setTentativaRecargaHorarios] = useState(0);
   const [carregandoHorarios, setCarregandoHorarios] = useState(false);
   const [horarioSelecionado, setHorarioSelecionado] = useState('');
   const [observacoes, setObservacoes] = useState('');
@@ -253,7 +263,7 @@ export default function Agendamento({
   const [modoSatelite, setModoSatelite] = useState(false);
 
   // Estados de Carregamento e Checkout Pix do Mercado Pago (SCRUM-32)
-  const [carregandoDados, setCarregandoDados] = useState(false);
+  const [carregandoDados, setCarregandoDados] = useState(Boolean(loja?.id));
   const [enviando, setEnviando] = useState(false);
   const [checkoutPixVisivel, setCheckoutPixVisivel] = useState(false);
   const [agendamentoIdCriado, setAgendamentoIdCriado] = useState(null);
@@ -267,6 +277,7 @@ export default function Agendamento({
 
   async function carregarDadosDaLoja() {
     setCarregandoDados(true);
+    setErroProfissionais(false);
     try {
       let listaServicos =
         Array.isArray(loja?.servicosDestaque) && loja.servicosDestaque.length > 0
@@ -274,21 +285,32 @@ export default function Agendamento({
           : SERVICOS_PADRAO;
 
       if (loja?.id) {
-        const [servicosApi, profissionaisApi] = await Promise.all([
+        const [servicosApi, profissionaisRes] = await Promise.all([
           estabelecimentoService
             .listarServicosPorEstabelecimento(loja.id)
             .catch(() => []),
           estabelecimentoService
             .listarProfissionaisPorEstabelecimento(loja.id)
-            .catch(() => []),
+            .then((lista) => ({
+              ok: true,
+              dados: Array.isArray(lista) ? lista : [],
+            }))
+            .catch(() => ({ ok: false, dados: [] })),
         ]);
 
         if (servicosApi.length > 0) {
           listaServicos = servicosApi;
         }
-        if (profissionaisApi.length > 0) {
-          setTodosProfissionais(profissionaisApi);
+
+        if (profissionaisRes.ok) {
+          setTodosProfissionais(profissionaisRes.dados);
+          setErroProfissionais(false);
+        } else {
+          setTodosProfissionais([]);
+          setErroProfissionais(true);
         }
+      } else {
+        setTodosProfissionais([]);
       }
 
       setServicosDisponiveis(listaServicos);
@@ -431,6 +453,7 @@ export default function Agendamento({
       }
 
       setCarregandoHorarios(true);
+      setErroHorarios(null);
       try {
         const resp = await estabelecimentoService.consultarHorariosDisponiveis(
           loja.id,
@@ -449,9 +472,15 @@ export default function Agendamento({
 
         setLojaAberta(aberto);
         setMensagemDisponibilidade(resp.mensagem || '');
+        setHorarioFuncionamentoInfo({
+          abertura: resp.horarioAbertura || null,
+          fechamento: resp.horarioFechamento || null,
+          intervaloInicio: resp.intervaloInicio || null,
+          intervaloFim: resp.intervaloFim || null,
+        });
         setSlotsHorarios(listaSlots);
 
-        if (!aberto) {
+        if (!aberto || !profissionalSelecionado?.id) {
           setHorarioSelecionado('');
           return;
         }
@@ -466,8 +495,14 @@ export default function Agendamento({
           );
           return atualAindaLivre ? atual : '';
         });
-      } catch {
-        // Mantém horários padrão caso o endpoint ainda não esteja disponível no servidor
+      } catch (err) {
+        if (!ativo) return;
+        setErroHorarios(
+          err?.message ||
+            'Não foi possível consultar os horários disponíveis. Verifique sua conexão e tente novamente.'
+        );
+        setSlotsHorarios([]);
+        setHorarioSelecionado('');
       } finally {
         if (ativo) setCarregandoHorarios(false);
       }
@@ -484,6 +519,7 @@ export default function Agendamento({
     profissionalSelecionado?.id,
     servicoPrincipalSelecionadoId,
     duracaoTotalMinutos,
+    tentativaRecargaHorarios,
   ]);
 
   // Calcula a soma total dos serviços marcados
@@ -494,9 +530,15 @@ export default function Agendamento({
 
   const dataSelecionadaISO = formatarDataISO(dataSelecionada);
 
-  // Verifica se o profissional selecionado já possui um agendamento ativo (não cancelado) na data e horário
+  // Verifica se o profissional selecionado já possui um agendamento ativo (não cancelado)
+  // que sobreponha o intervalo [horarioStr, horarioStr + duracaoTotalMinutos)
   function horarioOcupadoParaProfissional(horarioStr) {
     if (!profissionalSelecionado) return false;
+    const slotInicioMin = converterHorarioParaMinutos(horarioStr);
+    if (slotInicioMin === null) return false;
+    const duracaoSlot = duracaoTotalMinutos > 0 ? duracaoTotalMinutos : 60;
+    const slotFimMin = slotInicioMin + duracaoSlot;
+
     return agendamentosExistentes.some((ag) => {
       const statusAg = String(ag.status || '').toUpperCase();
       if (statusAg.includes('CANCELAD') || statusAg.includes('REEMBOLSAD')) {
@@ -511,11 +553,24 @@ export default function Agendamento({
           Number(ag.profissionalId) === Number(profissionalSelecionado.id)) ||
         (ag.nomeProfissional &&
           String(ag.nomeProfissional).trim().toLowerCase() ===
-          String(profissionalSelecionado.nome || '').trim().toLowerCase());
+            String(profissionalSelecionado.nome || '').trim().toLowerCase());
 
       if (!mesmoProfissional) return false;
 
-      return String(ag.horarioInicio || '').trim() === horarioStr;
+      const agInicioMin = converterHorarioParaMinutos(
+        ag.horarioInicio || ag.horario
+      );
+      if (agInicioMin === null) return false;
+
+      const agFimCampo = converterHorarioParaMinutos(ag.horarioFim);
+      const agDuracao =
+        Number(ag.duracaoMinutos) > 0 ? Number(ag.duracaoMinutos) : 60;
+      const agFimMin =
+        agFimCampo !== null && agFimCampo > agInicioMin
+          ? agFimCampo
+          : agInicioMin + agDuracao;
+
+      return slotInicioMin < agFimMin && slotFimMin > agInicioMin;
     });
   }
 
@@ -545,7 +600,7 @@ export default function Agendamento({
     (s) => s.disponivel
   ).length;
 
-  // Sempre que a data, o profissional ou os agendamentos mudarem, limpa o horário se ele tiver ficado inválido (passado ou ocupado)
+  // Sempre que a data, o profissional, a duração ou os agendamentos mudarem, limpa o horário se ele tiver ficado inválido
   useEffect(() => {
     if (
       horarioSelecionado &&
@@ -557,6 +612,7 @@ export default function Agendamento({
   }, [
     dataSelecionadaISO,
     profissionalSelecionado?.id,
+    duracaoTotalMinutos,
     agendamentosExistentes.length,
   ]);
 
@@ -688,39 +744,61 @@ export default function Agendamento({
       ) {
         const duracaoValidacao =
           duracaoTotalMinutos > 0 ? duracaoTotalMinutos : 60;
-        const checagem = await estabelecimentoService
-          .consultarHorariosDisponiveis(loja.id, {
-            data: dataISO,
-            profissionalId: profissionalSelecionado.id,
-            servicoId: servicosSelecionadosIds[0],
-            duracaoMinutos: duracaoValidacao,
-          })
-          .catch(() => null);
-
-        if (checagem) {
-          const slotsAtualizados = Array.isArray(checagem.horarios)
-            ? checagem.horarios
-            : [];
-          setLojaAberta(Boolean(checagem.aberto));
-          setMensagemDisponibilidade(checagem.mensagem || '');
-          setSlotsHorarios(slotsAtualizados);
-
-          const slotEscolhido = slotsAtualizados.find(
-            (s) => s.horario === horarioSelecionado
+        let checagem;
+        try {
+          checagem = await estabelecimentoService.consultarHorariosDisponiveis(
+            loja.id,
+            {
+              data: dataISO,
+              profissionalId: profissionalSelecionado.id,
+              servicoId: servicosSelecionadosIds[0],
+              duracaoMinutos: duracaoValidacao,
+            }
           );
-          if (!checagem.aberto || !slotEscolhido || !slotEscolhido.disponivel) {
-            const motivo =
-              slotEscolhido?.motivo ||
-              checagem.mensagem ||
-              'O período total dos serviços selecionados conflita com um horário já ocupado ou bloqueado.';
-            Alert.alert(
-              'Horário indisponível',
-              `${motivo} (duração total: ${duracaoValidacao} min). Escolha outro horário livre.`
-            );
-            const proximoLivre = slotsAtualizados.find((s) => s.disponivel);
-            setHorarioSelecionado(proximoLivre ? proximoLivre.horario : '');
-            return;
-          }
+        } catch (errCheck) {
+          Alert.alert(
+            'Erro ao validar horário',
+            errCheck?.message ||
+              'Não foi possível validar a disponibilidade do horário no servidor. Tente novamente.'
+          );
+          return;
+        }
+
+        if (!checagem) {
+          Alert.alert(
+            'Erro ao validar horário',
+            'Não foi possível confirmar a disponibilidade do horário no servidor. Tente novamente.'
+          );
+          return;
+        }
+
+        const slotsAtualizados = Array.isArray(checagem.horarios)
+          ? checagem.horarios
+          : [];
+        setLojaAberta(Boolean(checagem.aberto));
+        setMensagemDisponibilidade(checagem.mensagem || '');
+        setHorarioFuncionamentoInfo({
+          abertura: checagem.horarioAbertura || null,
+          fechamento: checagem.horarioFechamento || null,
+          intervaloInicio: checagem.intervaloInicio || null,
+          intervaloFim: checagem.intervaloFim || null,
+        });
+        setSlotsHorarios(slotsAtualizados);
+
+        const slotEscolhido = slotsAtualizados.find(
+          (s) => s.horario === horarioSelecionado
+        );
+        if (!checagem.aberto || !slotEscolhido || !slotEscolhido.disponivel) {
+          const motivo =
+            slotEscolhido?.motivo ||
+            checagem.mensagem ||
+            'O período total dos serviços selecionados conflita com um horário já ocupado ou bloqueado.';
+          Alert.alert(
+            'Horário indisponível',
+            `${motivo} (duração total: ${duracaoValidacao} min). Escolha outro horário livre.`
+          );
+          setHorarioSelecionado('');
+          return;
         }
       }
 
@@ -796,13 +874,6 @@ export default function Agendamento({
 
       // Atualiza estado local para refletir imediatamente o horário ocupado na sessão
       setAgendamentosExistentes((atuais) => [novoRegistroLocal, ...atuais]);
-      if (
-        Array.isArray(respostas) &&
-        String(respostas[0]?.protocolo || '').startsWith('web-') &&
-        agendamentoService.registrarAgendamentoLocal
-      ) {
-        agendamentoService.registrarAgendamentoLocal(novoRegistroLocal);
-      }
 
       setAgendamentoIdCriado(primeiroAgendamentoId);
       setRespostasAgendamento(respostas);
@@ -812,10 +883,15 @@ export default function Agendamento({
         setCheckoutPixVisivel(true);
       }
 
+      const avisoMultiplosPix =
+        servicosMarcados.length > 1 && primeiroAgendamentoId
+          ? ` O Checkout Pix a seguir cobre o 1º serviço (${servicosMarcados[0]?.nome}); os demais serviços agendados em sequência ficam disponíveis em "Meus Agendamentos".`
+          : '';
+
       Alert.alert(
         'Agendamento Confirmado!',
         primeiroAgendamentoId
-          ? `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi registrado com sucesso! Prossiga para o Checkout Pix do Mercado Pago.`
+          ? `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi registrado com sucesso! Prossiga para o Checkout Pix do Mercado Pago.${avisoMultiplosPix}`
           : `Seu agendamento em ${loja?.nome || 'Agenda Rosa'} para ${nomesServicos} no dia ${formatarDataBR(dataSelecionada)} às ${horarioSelecionado} foi enviado para processamento! Acesse "Meus Agendamentos" para realizar o pagamento via Pix.`,
         primeiroAgendamentoId
           ? [
@@ -868,6 +944,33 @@ export default function Agendamento({
       : profissionalSelecionado.nome
     : 'Selecione um profissional';
 
+  const primeiroServicoMarcado = servicosMarcados[0] || null;
+  const temMultiplosServicos = servicosMarcados.length > 1;
+  const resumoCheckoutPix = temMultiplosServicos
+    ? `${primeiroServicoMarcado?.nome || '1º Serviço'} (1º de ${servicosMarcados.length} serviços)`
+    : servicosMarcados.map((s) => s.nome).join(', ') || 'Atendimento de Beleza';
+  const valorCheckoutPix = temMultiplosServicos
+    ? Number(primeiroServicoMarcado?.preco) || totalPagar
+    : totalPagar;
+
+  const badgeLojaTexto = !lojaAberta
+    ? 'Fechado'
+    : horarioFuncionamentoInfo.abertura && horarioFuncionamentoInfo.fechamento
+      ? `Aberto • ${horarioFuncionamentoInfo.abertura}–${horarioFuncionamentoInfo.fechamento}`
+      : 'Aberto';
+
+  const textoHorarioFuncionamento =
+    lojaAberta &&
+    horarioFuncionamentoInfo.abertura &&
+    horarioFuncionamentoInfo.fechamento
+      ? `Funcionamento: ${horarioFuncionamentoInfo.abertura} às ${horarioFuncionamentoInfo.fechamento}${
+          horarioFuncionamentoInfo.intervaloInicio &&
+          horarioFuncionamentoInfo.intervaloFim
+            ? ` • Intervalo: ${horarioFuncionamentoInfo.intervaloInicio} às ${horarioFuncionamentoInfo.intervaloFim}`
+            : ''
+        }`
+      : '';
+
   const hojeZero = new Date();
   hojeZero.setHours(0, 0, 0, 0);
 
@@ -916,8 +1019,12 @@ export default function Agendamento({
             </Text>
           </View>
 
-          <View style={styles.openBadge}>
-            <Text style={styles.openBadgeText}>Aberto</Text>
+          <View style={lojaAberta ? styles.openBadge : styles.closedBadge}>
+            <Text
+              style={lojaAberta ? styles.openBadgeText : styles.closedBadgeText}
+            >
+              {badgeLojaTexto}
+            </Text>
           </View>
         </View>
 
@@ -993,63 +1100,94 @@ export default function Agendamento({
         {/* Seletor de Profissional */}
         <View style={styles.fieldGroup}>
           <Text style={styles.sectionLabel}>Profissional</Text>
-          <TouchableOpacity
-            style={styles.selectorButton}
-            onPress={() =>
-              setMostrarListaProfissionais(!mostrarListaProfissionais)
-            }
-            activeOpacity={0.75}
-            disabled={enviando}
-          >
-            <Text numberOfLines={1} style={styles.selectorButtonText}>
-              {textoProfissional}
-            </Text>
-            <Feather
-              name={mostrarListaProfissionais ? 'chevron-up' : 'chevron-down'}
-              size={18}
-              color="#6B7280"
-            />
-          </TouchableOpacity>
+          {!carregandoDados && todosProfissionais.length === 0 ? (
+            erroProfissionais ? (
+              <View style={styles.errorRetryContainer}>
+                <View style={styles.errorRetryRow}>
+                  <Feather name="alert-circle" size={18} color="#DC2626" />
+                  <Text style={styles.closedDayText}>
+                    Não foi possível carregar os profissionais deste estabelecimento.
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.retryButton}
+                  onPress={carregarDadosDaLoja}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.retryButtonText}>Tentar novamente</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.closedDayBox}>
+                <Feather name="user-x" size={18} color="#DC2626" />
+                <Text style={styles.closedDayText}>
+                  Este estabelecimento ainda não possui profissionais cadastrados para agendamento.
+                </Text>
+              </View>
+            )
+          ) : (
+            <>
+              <TouchableOpacity
+                style={styles.selectorButton}
+                onPress={() =>
+                  setMostrarListaProfissionais(!mostrarListaProfissionais)
+                }
+                activeOpacity={0.75}
+                disabled={enviando || carregandoDados}
+              >
+                <Text numberOfLines={1} style={styles.selectorButtonText}>
+                  {carregandoDados
+                    ? 'Carregando profissionais...'
+                    : textoProfissional}
+                </Text>
+                <Feather
+                  name={mostrarListaProfissionais ? 'chevron-up' : 'chevron-down'}
+                  size={18}
+                  color="#6B7280"
+                />
+              </TouchableOpacity>
 
-          {mostrarListaProfissionais && (
-            <View style={styles.dropdownList}>
-              {profissionaisExibidos.map((prof) => {
-                const ativo = profissionalSelecionado?.id === prof.id;
-                const label = prof.especialidade
-                  ? `${prof.nome} (${prof.especialidade})`
-                  : prof.nome;
+              {mostrarListaProfissionais && (
+                <View style={styles.dropdownList}>
+                  {profissionaisExibidos.map((prof) => {
+                    const ativo = profissionalSelecionado?.id === prof.id;
+                    const label = prof.especialidade
+                      ? `${prof.nome} (${prof.especialidade})`
+                      : prof.nome;
 
-                return (
-                  <TouchableOpacity
-                    key={prof.id}
-                    style={[
-                      styles.dropdownItem,
-                      ativo && styles.dropdownItemSelected,
-                    ]}
-                    onPress={() => {
-                      setProfissionalSelecionado(prof);
-                      setMostrarListaProfissionais(false);
-                    }}
-                  >
-                    <Text
-                      style={[
-                        styles.dropdownItemText,
-                        ativo && styles.dropdownItemTextSelected,
-                      ]}
-                    >
-                      {label}
-                    </Text>
-                    {ativo && (
-                      <Feather
-                        name="check"
-                        size={16}
-                        color={theme.colors.primary}
-                      />
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                    return (
+                      <TouchableOpacity
+                        key={prof.id}
+                        style={[
+                          styles.dropdownItem,
+                          ativo && styles.dropdownItemSelected,
+                        ]}
+                        onPress={() => {
+                          setProfissionalSelecionado(prof);
+                          setMostrarListaProfissionais(false);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.dropdownItemText,
+                            ativo && styles.dropdownItemTextSelected,
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                        {ativo && (
+                          <Feather
+                            name="check"
+                            size={16}
+                            color={theme.colors.primary}
+                          />
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+            </>
           )}
         </View>
 
@@ -1086,20 +1224,33 @@ export default function Agendamento({
           <Text
             style={[
               styles.freeSlotsText,
-              (!lojaAberta || quantidadeHorariosLivres === 0) && {
+              (Boolean(erroHorarios) ||
+                !lojaAberta ||
+                (Boolean(profissionalSelecionado?.id) &&
+                  quantidadeHorariosLivres === 0)) && {
                 color: '#DC2626',
               },
             ]}
           >
             {carregandoHorarios
               ? 'Verificando...'
-              : !lojaAberta
-                ? 'Fechado neste dia'
-                : quantidadeHorariosLivres === 1
-                  ? '1 horário livre'
-                  : `${quantidadeHorariosLivres} horários livres`}
+              : erroHorarios
+                ? 'Erro ao carregar'
+                : !lojaAberta
+                  ? 'Fechado neste dia'
+                  : !profissionalSelecionado?.id
+                    ? 'Aguardando profissional'
+                    : quantidadeHorariosLivres === 1
+                      ? '1 horário livre'
+                      : `${quantidadeHorariosLivres} horários livres`}
           </Text>
         </View>
+
+        {Boolean(textoHorarioFuncionamento) && (
+          <Text style={styles.operatingHoursInfo}>
+            {textoHorarioFuncionamento}
+          </Text>
+        )}
 
         <View style={styles.timeSlotLegendRow}>
           <View style={styles.legendItem}>
@@ -1117,6 +1268,20 @@ export default function Agendamento({
             color={theme.colors.primary}
             style={{ marginVertical: 14 }}
           />
+        ) : erroHorarios ? (
+          <View style={styles.errorRetryContainer}>
+            <View style={styles.errorRetryRow}>
+              <Feather name="wifi-off" size={18} color="#DC2626" />
+              <Text style={styles.closedDayText}>{erroHorarios}</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.retryButton}
+              onPress={() => setTentativaRecargaHorarios((n) => n + 1)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.retryButtonText}>Tentar novamente</Text>
+            </TouchableOpacity>
+          </View>
         ) : !lojaAberta ? (
           <View style={styles.closedDayBox}>
             <MaterialCommunityIcons
@@ -1127,6 +1292,13 @@ export default function Agendamento({
             <Text style={styles.closedDayText}>
               {mensagemDisponibilidade ||
                 'Estabelecimento fechado ou com agenda bloqueada nesta data.'}
+            </Text>
+          </View>
+        ) : !profissionalSelecionado?.id ? (
+          <View style={styles.infoPromptBox}>
+            <Feather name="user-check" size={18} color={theme.colors.primary} />
+            <Text style={styles.infoPromptText}>
+              Selecione um profissional acima para ver os horários disponíveis e ocupados.
             </Text>
           </View>
         ) : (
@@ -1165,6 +1337,11 @@ export default function Agendamento({
                   >
                     {horario}
                   </Text>
+                  {indisponivel && (
+                    <Text style={styles.timeSlotStatusSubtext}>
+                      {obterRotuloStatusSlot(slot.status)}
+                    </Text>
+                  )}
                 </TouchableOpacity>
               );
             })}
@@ -1288,12 +1465,24 @@ export default function Agendamento({
         <TouchableOpacity
           style={[
             styles.confirmButton,
-            (enviando || carregandoHorarios || !lojaAberta || !horarioSelecionado) && {
+            (enviando ||
+              carregandoHorarios ||
+              !lojaAberta ||
+              Boolean(erroHorarios) ||
+              !profissionalSelecionado?.id ||
+              !horarioSelecionado) && {
               opacity: 0.65,
             },
           ]}
           onPress={handleConfirmarAgendamento}
-          disabled={enviando || carregandoHorarios || !lojaAberta || !horarioSelecionado}
+          disabled={
+            enviando ||
+            carregandoHorarios ||
+            !lojaAberta ||
+            Boolean(erroHorarios) ||
+            !profissionalSelecionado?.id ||
+            !horarioSelecionado
+          }
           activeOpacity={0.85}
         >
           {enviando ? (
@@ -1417,14 +1606,11 @@ export default function Agendamento({
         visible={checkoutPixVisivel}
         agendamentoId={agendamentoIdCriado}
         nomeEstabelecimento={loja?.nome || 'Boutique de Unhas Sensual'}
-        resumoServicos={
-          servicosMarcados.map((s) => s.nome).join(', ') ||
-          'Atendimento de Beleza'
-        }
+        resumoServicos={resumoCheckoutPix}
         nomeProfissional={profissionalSelecionado?.nome || 'Profissional'}
         dataFormatada={formatarDataBR(dataSelecionada)}
         horario={horarioSelecionado}
-        valorTotal={totalPagar}
+        valorTotal={valorCheckoutPix}
         onClose={() => {
           setCheckoutPixVisivel(false);
           if (onAgendamentoConcluido) {

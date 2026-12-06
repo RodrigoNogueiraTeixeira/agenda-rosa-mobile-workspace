@@ -15,5 +15,7 @@ public interface HorarioFuncionamentoRepository extends JpaRepository<HorarioFun
 
     List<HorarioFuncionamento> findByEmpresaId(Integer empresaId);
 
+    List<HorarioFuncionamento> findByEmpresaIdIn(List<Integer> empresaIds);
+
     Optional<HorarioFuncionamento> findFirstByEmpresaIdAndDiaSemana(Integer empresaId, Integer diaSemana);
 }
