@@ -12,6 +12,7 @@ import com.agendarosa.repository.ClienteRepository;
 import com.agendarosa.repository.EstabelecimentoRepository;
 import com.agendarosa.repository.ProfissionalRepository;
 import com.agendarosa.repository.ServicoRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +34,7 @@ public class AgendamentoService {
     private final ServicoRepository servicoRepository;
     private final ProfissionalRepository profissionalRepository;
     private final EstabelecimentoRepository estabelecimentoRepository;
+    private final DisponibilidadeService disponibilidadeService;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
 
@@ -43,11 +45,24 @@ public class AgendamentoService {
             ProfissionalRepository profissionalRepository,
             EstabelecimentoRepository estabelecimentoRepository
     ) {
+        this(agendamentoRepository, clienteRepository, servicoRepository, profissionalRepository, estabelecimentoRepository, null);
+    }
+
+    @Autowired
+    public AgendamentoService(
+            AgendamentoRepository agendamentoRepository,
+            ClienteRepository clienteRepository,
+            ServicoRepository servicoRepository,
+            ProfissionalRepository profissionalRepository,
+            EstabelecimentoRepository estabelecimentoRepository,
+            @Autowired(required = false) DisponibilidadeService disponibilidadeService
+    ) {
         this.agendamentoRepository = agendamentoRepository;
         this.clienteRepository = clienteRepository;
         this.servicoRepository = servicoRepository;
         this.profissionalRepository = profissionalRepository;
         this.estabelecimentoRepository = estabelecimentoRepository;
+        this.disponibilidadeService = disponibilidadeService;
     }
 
     /**
@@ -81,7 +96,7 @@ public class AgendamentoService {
             throw new IllegalArgumentException("O profissional selecionado não está ativo para agendamentos.");
         }
 
-        estabelecimentoRepository.findById(servico.getEstabelecimentoId())
+        Estabelecimento estabelecimento = estabelecimentoRepository.findById(servico.getEstabelecimentoId())
                 .orElseThrow(() -> new IllegalArgumentException("Estabelecimento do serviço não encontrado."));
 
         if (servico.getEmpresaId() != null && profissional.getEmpresaId() != null
@@ -92,7 +107,17 @@ public class AgendamentoService {
         int duracaoMinutos = (servico.getDuracaoMinutos() != null && servico.getDuracaoMinutos() > 0)
                 ? servico.getDuracaoMinutos()
                 : 60;
-        String horarioFimStr = horarioInicio.plusMinutes(duracaoMinutos).format(TIME_FORMATTER);
+        LocalTime horarioFim = horarioInicio.plusMinutes(duracaoMinutos);
+        String horarioFimStr = horarioFim.format(TIME_FORMATTER);
+
+        if (disponibilidadeService != null) {
+            Integer empresaId = estabelecimento.getEmpresaId() != null
+                    ? estabelecimento.getEmpresaId()
+                    : estabelecimento.getId();
+            disponibilidadeService.validarFuncionamentoEBloqueios(
+                    empresaId, profissional.getId(), dataAgendamento, horarioInicio, horarioFim
+            );
+        }
 
         List<Agendamento> conflitos = agendamentoRepository.buscarConflitos(
                 profissional.getId(),
@@ -156,6 +181,16 @@ public class AgendamentoService {
                 : 60;
         LocalTime horarioFim = horarioInicio.plusMinutes(duracaoMinutos);
         String horarioFimStr = horarioFim.format(TIME_FORMATTER);
+
+        // 7.1 Valida horário de funcionamento e bloqueios cadastrados pela gestão web
+        if (disponibilidadeService != null) {
+            Integer empresaId = estabelecimento.getEmpresaId() != null
+                    ? estabelecimento.getEmpresaId()
+                    : estabelecimento.getId();
+            disponibilidadeService.validarFuncionamentoEBloqueios(
+                    empresaId, profissional.getId(), dataAgendamento, horarioInicio, horarioFim
+            );
+        }
 
         // 8. Checagem de Conflito de Horário (Overlap Check)
         List<Agendamento> conflitos = agendamentoRepository.buscarConflitos(

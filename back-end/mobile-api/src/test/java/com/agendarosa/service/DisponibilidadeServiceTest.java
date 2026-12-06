@@ -1,0 +1,169 @@
+package com.agendarosa.service;
+
+import com.agendarosa.dto.DisponibilidadeDiaResponseDTO;
+import com.agendarosa.dto.HorarioSlotDTO;
+import com.agendarosa.model.Agendamento;
+import com.agendarosa.model.BloqueioHorario;
+import com.agendarosa.model.Estabelecimento;
+import com.agendarosa.model.HorarioFuncionamento;
+import com.agendarosa.model.Servico;
+import com.agendarosa.repository.AgendamentoRepository;
+import com.agendarosa.repository.BloqueioHorarioRepository;
+import com.agendarosa.repository.EstabelecimentoRepository;
+import com.agendarosa.repository.HorarioFuncionamentoRepository;
+import com.agendarosa.repository.ServicoRepository;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.temporal.TemporalAdjusters;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("Testes unitários para o DisponibilidadeService")
+class DisponibilidadeServiceTest {
+
+    @Mock
+    private EstabelecimentoRepository estabelecimentoRepository;
+
+    @Mock
+    private ServicoRepository servicoRepository;
+
+    @Mock
+    private HorarioFuncionamentoRepository horarioFuncionamentoRepository;
+
+    @Mock
+    private BloqueioHorarioRepository bloqueioHorarioRepository;
+
+    @Mock
+    private AgendamentoRepository agendamentoRepository;
+
+    @InjectMocks
+    private DisponibilidadeService disponibilidadeService;
+
+    @Test
+    @DisplayName("Deve marcar loja como fechada quando o dia da semana não abre na tabela horarios_funcionamento")
+    void consultarDisponibilidade_DomingoFechado_DeveRetornarAbertoFalse() {
+        LocalDate proximoDomingo = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.SUNDAY));
+        Estabelecimento loja = new Estabelecimento();
+        loja.setId(1);
+        loja.setEmpresaId(1);
+
+        // Loja abre apenas de segunda (1) a sábado (6)
+        HorarioFuncionamento segunda = new HorarioFuncionamento(1, 1, 1, 1, "09:00", "19:00", null, null);
+
+        when(estabelecimentoRepository.findById(1)).thenReturn(Optional.of(loja));
+        when(horarioFuncionamentoRepository.findByEmpresaId(1)).thenReturn(List.of(segunda));
+
+        DisponibilidadeDiaResponseDTO resp = disponibilidadeService.consultarDisponibilidade(
+                1, proximoDomingo.toString(), 5, null
+        );
+
+        assertFalse(resp.aberto());
+        assertTrue(resp.horarios().isEmpty());
+        assertTrue(resp.mensagem().toLowerCase().contains("fechado"));
+    }
+
+    @Test
+    @DisplayName("Deve marcar horários ocupados por agendamento, bloqueados pela loja e intervalo corretamente")
+    void consultarDisponibilidade_ComOcupadoEBloqueioEIntervalo() {
+        LocalDate proximaSegunda = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        String dataStr = proximaSegunda.toString();
+
+        Estabelecimento loja = new Estabelecimento();
+        loja.setId(1);
+        loja.setEmpresaId(1);
+
+        Servico servico = new Servico();
+        servico.setId(10);
+        servico.setDuracaoMinutos(60);
+
+        HorarioFuncionamento segunda = new HorarioFuncionamento(1, 1, 1, 1, "09:00", "15:00", "12:00", "13:00");
+
+        BloqueioHorario bloqueio = new BloqueioHorario(1, 1, null, null, dataStr, "13:00", "14:00", "Reunião interna", null);
+
+        Agendamento agendado = new Agendamento();
+        agendado.setId(99);
+        agendado.setProfissionalId(5);
+        agendado.setHorarioInicio("09:00");
+        agendado.setHorarioFim("10:00");
+
+        when(estabelecimentoRepository.findById(1)).thenReturn(Optional.of(loja));
+        when(servicoRepository.findById(10)).thenReturn(Optional.of(servico));
+        when(horarioFuncionamentoRepository.findByEmpresaId(1)).thenReturn(List.of(segunda));
+        when(bloqueioHorarioRepository.findByEmpresaIdAndDataBloqueio(1, dataStr)).thenReturn(List.of(bloqueio));
+        when(agendamentoRepository.buscarConflitos(5, dataStr, "00:00", "23:59")).thenReturn(List.of(agendado));
+
+        DisponibilidadeDiaResponseDTO resp = disponibilidadeService.consultarDisponibilidade(
+                1, dataStr, 5, 10
+        );
+
+        assertTrue(resp.aberto());
+        assertEquals("09:00", resp.horarioAbertura());
+        assertEquals("15:00", resp.horarioFechamento());
+
+        HorarioSlotDTO slot0900 = resp.horarios().stream().filter(h -> "09:00".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot1000 = resp.horarios().stream().filter(h -> "10:00".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot1200 = resp.horarios().stream().filter(h -> "12:00".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot1300 = resp.horarios().stream().filter(h -> "13:00".equals(h.horario())).findFirst().orElseThrow();
+        HorarioSlotDTO slot1400 = resp.horarios().stream().filter(h -> "14:00".equals(h.horario())).findFirst().orElseThrow();
+
+        assertFalse(slot0900.disponivel());
+        assertEquals("OCUPADO", slot0900.status());
+
+        assertTrue(slot1000.disponivel());
+        assertEquals("DISPONIVEL", slot1000.status());
+
+        assertFalse(slot1200.disponivel());
+        assertEquals("INTERVALO", slot1200.status());
+
+        assertFalse(slot1300.disponivel());
+        assertEquals("BLOQUEADO", slot1300.status());
+
+        assertTrue(slot1400.disponivel());
+        assertEquals("DISPONIVEL", slot1400.status());
+    }
+
+    @Test
+    @DisplayName("Deve lançar exceção ao validar agendamento em horário bloqueado pela gestão web")
+    void validarFuncionamentoEBloqueios_HorarioBloqueado_DeveLancarExcecao() {
+        LocalDate proximaSegunda = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        String dataStr = proximaSegunda.toString();
+
+        HorarioFuncionamento segunda = new HorarioFuncionamento(1, 1, 1, 1, "09:00", "19:00", null, null);
+        BloqueioHorario bloqueio = new BloqueioHorario(2, 1, 5, "Camila", dataStr, "14:00", "16:00", "Curso externo", null);
+
+        when(horarioFuncionamentoRepository.findByEmpresaId(1)).thenReturn(List.of(segunda));
+        when(bloqueioHorarioRepository.findByEmpresaIdAndDataBloqueio(1, dataStr)).thenReturn(List.of(bloqueio));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                disponibilidadeService.validarFuncionamentoEBloqueios(1, 5, proximaSegunda, LocalTime.of(14, 0), LocalTime.of(15, 0))
+        );
+
+        assertTrue(ex.getMessage().contains("bloqueado"));
+        assertTrue(ex.getMessage().contains("Curso externo"));
+    }
+
+    @Test
+    @DisplayName("Deve permitir agendamento quando a empresa não possui horários cadastrados e não há bloqueios")
+    void validarFuncionamentoEBloqueios_SemHorariosCadastrados_DevePermitir() {
+        LocalDate amanha = LocalDate.now().plusDays(1);
+        when(horarioFuncionamentoRepository.findByEmpresaId(99)).thenReturn(Collections.emptyList());
+        when(bloqueioHorarioRepository.findByEmpresaIdAndDataBloqueio(99, amanha.toString())).thenReturn(Collections.emptyList());
+
+        assertDoesNotThrow(() ->
+                disponibilidadeService.validarFuncionamentoEBloqueios(99, 43, amanha, LocalTime.of(14, 0), LocalTime.of(14, 30))
+        );
+    }
+}

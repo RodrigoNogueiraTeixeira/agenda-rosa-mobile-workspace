@@ -269,6 +269,10 @@ export const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
     borderColor: theme.colors.primary,
   },
+  timeSlotPillUnavailable: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
+  },
   timeSlotText: {
     fontSize: 13,
     fontWeight: '600',
@@ -277,6 +281,56 @@ export const styles = StyleSheet.create({
   timeSlotTextSelected: {
     color: theme.colors.white,
     fontWeight: '700',
+  },
+  timeSlotTextUnavailable: {
+    color: '#DC2626',
+    fontWeight: '600',
+    textDecorationLine: 'line-through',
+  },
+  timeSlotLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: 10,
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  legendDotAvailable: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.colors.primary,
+  },
+  legendDotUnavailable: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#DC2626',
+  },
+  legendText: {
+    fontSize: 11.5,
+    color: theme.colors.textSecondary,
+  },
+  closedDayBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 16,
+  },
+  closedDayText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#B91C1C',
   },
 
   // Campo de Observações

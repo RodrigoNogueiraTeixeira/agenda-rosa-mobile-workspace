@@ -14,6 +14,7 @@ jest.mock('../src/services/estabelecimento-service', () => ({
   estabelecimentoService: {
     listarServicosPorEstabelecimento: jest.fn(),
     listarProfissionaisPorEstabelecimento: jest.fn(),
+    consultarHorariosDisponiveis: jest.fn(),
   },
 }));
 
@@ -58,6 +59,19 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     estabelecimentoService.listarProfissionaisPorEstabelecimento.mockResolvedValue(
       PROFISSIONAIS_API
     );
+    estabelecimentoService.consultarHorariosDisponiveis.mockResolvedValue({
+      data: '2026-12-06',
+      aberto: true,
+      horarioAbertura: '09:00',
+      horarioFechamento: '19:00',
+      mensagem: '3 horários livres',
+      horarios: [
+        { horario: '09:00', disponivel: false, status: 'OCUPADO', motivo: 'Horário já reservado' },
+        { horario: '10:30', disponivel: false, status: 'BLOQUEADO', motivo: 'Reunião' },
+        { horario: '14:00', disponivel: true, status: 'DISPONIVEL', motivo: null },
+        { horario: '16:30', disponivel: true, status: 'DISPONIVEL', motivo: null },
+      ],
+    });
   });
 
   it('exibe os serviços do estabelecimento e atualiza o valor total ao selecionar outro serviço', async () => {
@@ -127,5 +141,21 @@ describe('Tela de Agendamento (SCRUM-25)', () => {
     expect(Linking.openURL).toHaveBeenCalledWith(
       expect.stringContaining('-23.6015,-46.6695')
     );
+  });
+
+  it('marca horários ocupados e bloqueados como indisponíveis e exibe a contagem correta de livres', async () => {
+    await render(<Agendamento loja={LOJA_EXEMPLO} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('2 horários livres')).toBeTruthy();
+    });
+
+    const slotOcupado = screen.getByLabelText('Horário 09:00 indisponível');
+    const slotBloqueado = screen.getByLabelText('Horário 10:30 indisponível');
+    const slotLivre = screen.getByLabelText('Selecionar horário 14:00');
+
+    expect(slotOcupado.props.accessibilityState?.disabled).toBe(true);
+    expect(slotBloqueado.props.accessibilityState?.disabled).toBe(true);
+    expect(slotLivre.props.accessibilityState?.disabled).toBe(false);
   });
 });

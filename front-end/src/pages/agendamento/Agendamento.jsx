@@ -169,11 +169,22 @@ export default function Agendamento({
   );
   const [mostrarListaProfissionais, setMostrarListaProfissionais] = useState(false);
 
-  // Estados de Data, Calendário e Horário
+  // Estados de Data, Calendário e Horário (integrado a horarios_funcionamento + bloqueios_horarios + agendamentos)
   const [dataSelecionada, setDataSelecionada] = useState(amanha);
   const [mesCalendario, setMesCalendario] = useState(amanha.getMonth());
   const [anoCalendario, setAnoCalendario] = useState(amanha.getFullYear());
   const [calendarioVisivel, setCalendarioVisivel] = useState(false);
+  const [slotsHorarios, setSlotsHorarios] = useState(() =>
+    HORARIOS_PADRAO.map((h) => ({
+      horario: h,
+      disponivel: true,
+      status: 'DISPONIVEL',
+      motivo: null,
+    }))
+  );
+  const [lojaAberta, setLojaAberta] = useState(true);
+  const [mensagemDisponibilidade, setMensagemDisponibilidade] = useState('');
+  const [carregandoHorarios, setCarregandoHorarios] = useState(false);
   const [horarioSelecionado, setHorarioSelecionado] = useState(HORARIOS_PADRAO[0]);
   const [observacoes, setObservacoes] = useState('');
 
@@ -289,6 +300,72 @@ export default function Agendamento({
       setProfissionalSelecionado(profissionaisExibidos[0]);
     }
   }, [servicosSelecionadosIds, todosProfissionais]);
+
+  // Carrega grade real de horários (funcionamento da loja, bloqueios e horários ocupados do profissional)
+  const servicoPrincipalSelecionadoId = servicosSelecionadosIds[0] || null;
+  const dataISOSelecionada = formatarDataISO(dataSelecionada);
+
+  useEffect(() => {
+    let ativo = true;
+
+    async function carregarDisponibilidadeHorarios() {
+      if (
+        !loja?.id ||
+        typeof estabelecimentoService.consultarHorariosDisponiveis !== 'function'
+      ) {
+        return;
+      }
+
+      setCarregandoHorarios(true);
+      try {
+        const resp = await estabelecimentoService.consultarHorariosDisponiveis(
+          loja.id,
+          {
+            data: dataISOSelecionada,
+            profissionalId: profissionalSelecionado?.id,
+            servicoId: servicoPrincipalSelecionadoId,
+          }
+        );
+
+        if (!ativo || !resp) return;
+
+        const aberto = Boolean(resp.aberto);
+        const listaSlots = Array.isArray(resp.horarios) ? resp.horarios : [];
+
+        setLojaAberta(aberto);
+        setMensagemDisponibilidade(resp.mensagem || '');
+        setSlotsHorarios(listaSlots);
+
+        if (!aberto) {
+          setHorarioSelecionado('');
+          return;
+        }
+
+        setHorarioSelecionado((atual) => {
+          const atualAindaLivre = listaSlots.some(
+            (s) => s.horario === atual && s.disponivel
+          );
+          if (atualAindaLivre) return atual;
+          const primeiroLivre = listaSlots.find((s) => s.disponivel);
+          return primeiroLivre ? primeiroLivre.horario : '';
+        });
+      } catch {
+        // Mantém horários padrão caso o endpoint ainda não esteja disponível no servidor
+      } finally {
+        if (ativo) setCarregandoHorarios(false);
+      }
+    }
+
+    carregarDisponibilidadeHorarios();
+    return () => {
+      ativo = false;
+    };
+  }, [
+    loja?.id,
+    dataISOSelecionada,
+    profissionalSelecionado?.id,
+    servicoPrincipalSelecionadoId,
+  ]);
 
   // Calcula a soma total dos serviços marcados
   const totalPagar = servicosMarcados.reduce(
@@ -719,37 +796,92 @@ export default function Agendamento({
           <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>
             Horário disponível
           </Text>
-          <Text style={styles.freeSlotsText}>
-            {HORARIOS_PADRAO.length} horários livres
+          <Text
+            style={[
+              styles.freeSlotsText,
+              (!lojaAberta ||
+                slotsHorarios.filter((s) => s.disponivel).length === 0) && {
+                color: '#DC2626',
+              },
+            ]}
+          >
+            {carregandoHorarios
+              ? 'Verificando...'
+              : !lojaAberta
+                ? 'Fechado neste dia'
+                : `${slotsHorarios.filter((s) => s.disponivel).length} horários livres`}
           </Text>
         </View>
 
-        <View style={styles.timeSlotsRow}>
-          {HORARIOS_PADRAO.map((horario) => {
-            const ativo = horarioSelecionado === horario;
-            return (
-              <TouchableOpacity
-                key={horario}
-                style={[
-                  styles.timeSlotPill,
-                  ativo && styles.timeSlotPillSelected,
-                ]}
-                onPress={() => setHorarioSelecionado(horario)}
-                activeOpacity={0.75}
-                disabled={enviando}
-              >
-                <Text
-                  style={[
-                    styles.timeSlotText,
-                    ativo && styles.timeSlotTextSelected,
-                  ]}
-                >
-                  {horario}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+        <View style={styles.timeSlotLegendRow}>
+          <View style={styles.legendItem}>
+            <View style={styles.legendDotAvailable} />
+            <Text style={styles.legendText}>Disponível</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={styles.legendDotUnavailable} />
+            <Text style={styles.legendText}>Ocupado / Bloqueado</Text>
+          </View>
         </View>
+
+        {carregandoHorarios ? (
+          <ActivityIndicator
+            color={theme.colors.primary}
+            style={{ marginVertical: 14 }}
+          />
+        ) : !lojaAberta ? (
+          <View style={styles.closedDayBox}>
+            <MaterialCommunityIcons
+              name="store-off-outline"
+              size={20}
+              color="#DC2626"
+            />
+            <Text style={styles.closedDayText}>
+              {mensagemDisponibilidade ||
+                'Estabelecimento fechado ou com agenda bloqueada nesta data.'}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.timeSlotsRow}>
+            {slotsHorarios.map((slot) => {
+              const horario = slot.horario;
+              const indisponivel = !slot.disponivel;
+              const ativo = !indisponivel && horarioSelecionado === horario;
+              return (
+                <TouchableOpacity
+                  key={horario}
+                  style={[
+                    styles.timeSlotPill,
+                    ativo && styles.timeSlotPillSelected,
+                    indisponivel && styles.timeSlotPillUnavailable,
+                  ]}
+                  onPress={() => {
+                    if (!indisponivel) {
+                      setHorarioSelecionado(horario);
+                    }
+                  }}
+                  activeOpacity={indisponivel ? 1 : 0.75}
+                  disabled={enviando || indisponivel}
+                  accessibilityLabel={
+                    indisponivel
+                      ? `Horário ${horario} indisponível`
+                      : `Selecionar horário ${horario}`
+                  }
+                >
+                  <Text
+                    style={[
+                      styles.timeSlotText,
+                      ativo && styles.timeSlotTextSelected,
+                      indisponivel && styles.timeSlotTextUnavailable,
+                    ]}
+                  >
+                    {horario}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
 
         {/* Observações */}
         <View style={styles.fieldGroup}>
