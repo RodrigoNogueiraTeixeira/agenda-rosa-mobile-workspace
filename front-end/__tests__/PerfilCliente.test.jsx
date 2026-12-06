@@ -159,4 +159,39 @@ describe('Tela de Perfil do Cliente (SCRUM-35)', () => {
     expect(screen.getByText('Não informada')).toBeTruthy();
     expect(screen.getByText('—')).toBeTruthy();
   });
+
+  it('exibe alerta de erro e mantém o formulário aberto quando a API falha ao salvar os dados', async () => {
+    const onAtualizarUsuario = jest.fn();
+    authService.atualizarPerfilMe.mockRejectedValueOnce(
+      new Error('Falha ao gravar no banco de dados')
+    );
+
+    await render(
+      <PerfilCliente
+        currentUser={{ nome: 'Mariana Oliveira', email: 'mariana@agendarosa.com' }}
+        onAtualizarUsuario={onAtualizarUsuario}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Editar dados')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('Editar dados'));
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Digite seu nome completo'),
+      'Mariana Erro Teste'
+    );
+    await fireEvent.press(screen.getByText('Salvar alterações'));
+
+    await waitFor(() => {
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Erro ao salvar',
+        'Falha ao gravar no banco de dados'
+      );
+    });
+
+    expect(onAtualizarUsuario).not.toHaveBeenCalled();
+    expect(screen.getByText('Salvar alterações')).toBeTruthy();
+  });
 });

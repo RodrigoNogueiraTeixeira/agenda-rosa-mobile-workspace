@@ -98,9 +98,9 @@ export default function PerfilCliente({
         setPerfil((atual) => ({
           ...atual,
           ...dadosPerfilApi,
-          telefone: dadosPerfilApi.telefone || atual.telefone,
-          cidade: dadosPerfilApi.cidade || atual.cidade,
-          bairro: dadosPerfilApi.bairro || atual.bairro,
+          telefone: dadosPerfilApi.telefone ?? '',
+          cidade: dadosPerfilApi.cidade ?? '',
+          bairro: dadosPerfilApi.bairro ?? '',
         }));
       }
 
@@ -151,27 +151,32 @@ export default function PerfilCliente({
 
     setSalvando(true);
     try {
-      const dadosAtualizados = {
+      const dadosParaEnviar = {
         nome: nomeInput.trim(),
         email: emailExibido,
         telefone: telefoneInput,
-        cidade: cidadeInput.trim() || 'Goiânia',
-        bairro: bairroInput.trim() || 'Setor Bueno',
+        cidade: cidadeInput.trim(),
+        bairro: bairroInput.trim(),
       };
 
-      if (authService.atualizarPerfilMe) {
-        await authService.atualizarPerfilMe(dadosAtualizados);
-      }
+      const respostaApi = authService.atualizarPerfilMe
+        ? await authService.atualizarPerfilMe(dadosParaEnviar)
+        : dadosParaEnviar;
+
+      const dadosConfirmados = {
+        ...dadosParaEnviar,
+        ...(respostaApi && typeof respostaApi === 'object' ? respostaApi : {}),
+      };
 
       setPerfil((atual) => ({
         ...atual,
-        ...dadosAtualizados,
+        ...dadosConfirmados,
       }));
 
       if (onAtualizarUsuario) {
         onAtualizarUsuario({
           ...(currentUser || {}),
-          ...dadosAtualizados,
+          ...dadosConfirmados,
         });
       }
 
@@ -179,6 +184,12 @@ export default function PerfilCliente({
       Alert.alert(
         'Dados Atualizados!',
         'Seus dados cadastrais foram salvos com sucesso.'
+      );
+    } catch (error) {
+      Alert.alert(
+        'Erro ao salvar',
+        error?.message ||
+          'Não foi possível salvar seus dados cadastrais no servidor. Tente novamente.'
       );
     } finally {
       setSalvando(false);

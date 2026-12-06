@@ -98,27 +98,35 @@ export const authService = {
   },
 
   /**
-   * Atualiza os dados cadastrais do cliente autenticado e persiste na sessão.
+   * Atualiza os dados cadastrais do cliente autenticado no banco via API e atualiza a sessão local.
+   * Propaga erros reais caso a gravação no servidor falhe.
    */
   async atualizarPerfilMe({ nome, email, telefone, cidade, bairro }) {
     const telefoneLimpo = somenteNumeros(telefone || '');
     const payload = {
       nome: String(nome || '').trim(),
-      email: String(email || '').trim().toLowerCase(),
       telefone: telefoneLimpo || '',
       cidade: String(cidade || '').trim(),
       bairro: String(bairro || '').trim(),
     };
 
-    try {
-      const resposta = await request('/clientes/me', {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      });
-      return { ...payload, ...(resposta || {}) };
-    } catch {
-      return payload;
+    const resposta = await request('/clientes/me', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+
+    const usuarioAtualizado = {
+      ...payload,
+      email: String(email || '').trim().toLowerCase(),
+      ...(resposta || {}),
+    };
+
+    const tokenAtual = await authStorage.getToken();
+    if (tokenAtual) {
+      await authStorage.saveSession(tokenAtual, usuarioAtualizado);
     }
+
+    return usuarioAtualizado;
   },
 
   /**

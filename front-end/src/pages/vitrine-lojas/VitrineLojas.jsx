@@ -169,6 +169,7 @@ function obterInfoVisualCard(id = 1, indice = 0) {
 
 export default function VitrineLojas({
   currentUser,
+  onAtualizarUsuario,
   abaInicial = 'inicio',
   onNavigateToLogin,
   onNavigateToCadastro,
@@ -846,6 +847,7 @@ export default function VitrineLojas({
       {abaAtiva === 'perfil' && (
         <PerfilCliente
           currentUser={currentUser}
+          onAtualizarUsuario={onAtualizarUsuario}
           onIrParaAgendamentos={() => setAbaAtiva('agendamentos')}
           onIrParaVitrine={() => setAbaAtiva('inicio')}
           onLogout={onLogout}

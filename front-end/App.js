@@ -89,6 +89,7 @@ export default function App() {
       {currentScreen === 'home' && (
         <VitrineLojas
           currentUser={currentUser}
+          onAtualizarUsuario={setCurrentUser}
           onNavigateToLogin={() => setCurrentScreen('login')}
           onNavigateToCadastro={() => setCurrentScreen('cadastro')}
           onLogout={handleLogout}
